@@ -1,0 +1,28 @@
+name: Publish
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - run: bun install --frozen-lockfile --ignore-scripts
+
+      - run: bun run build
+
+      - name: Publish to GitHub Packages
+        run: bun publish
+        env:
+          NPM_CONFIG_REGISTRY: https://npm.pkg.github.com
+          NPM_CONFIG_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,9 +1,11 @@
 {
-  "name": "slashvibe-react",
+  "name": "@nathacks/slashvibe-react",
   "version": "0.1.0",
   "description": "Write SlashVibe device screens in React: hooks for keys and settings, a renderer that turns React into device frames, a browser preview, and a build that outputs an importable plugin.",
-  "private": true,
   "type": "module",
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -39,7 +41,7 @@
     "typecheck": "tsc --noEmit",
     "check": "biome check .",
     "pack": "bun run build && bun pm pack --filename slashvibe-react.tgz",
-    "prepare": "husky"
+    "prepare": "husky || true"
   },
   "peerDependencies": {
     "react": "^19.3.0",
