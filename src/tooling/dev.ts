@@ -1,11 +1,12 @@
+import '../render/dom-globals';
 import fs from 'node:fs';
 import type { ReactElement } from 'react';
 import { createElement } from 'react';
 import type { SlashVibeHost } from '../core/host';
-import { KeyRouter } from '../core/keys';
 import { SlashVibeProvider } from '../react';
+import { createDomRoot, DomKeyRouter } from '../render/dom';
 import { initRaster, rasterize } from '../render/raster';
-import { createRoot, type HostNode, toElement } from '../render/reconciler';
+import { toScreen } from '../render/translate';
 import { createWasmBackend } from '../render/wasm-backend';
 import { loadBackend } from '../runtime/native-backend';
 import { DEFAULT_FONTS, type FontSpec, wasmPaths } from './assets';
@@ -46,7 +47,7 @@ export function createHeadlessHost(
   const subscribeNoop = () => noop;
 
   return {
-    keys: new KeyRouter(),
+    keys: new DomKeyRouter(),
     config: {
       get: (key) => config[key],
       onChange: subscribeNoop,
@@ -64,21 +65,17 @@ export function createHeadlessHost(
 }
 
 export function renderHeadless(element: ReactElement, host: SlashVibeHost = createHeadlessHost()) {
-  let latestTree: HostNode[] = [];
-
-  const root = createRoot((children) => {
-    latestTree = children;
-  });
+  const root = createDomRoot(() => {});
 
   root.render(createElement(SlashVibeProvider, { host, children: element }));
 
   return {
     host,
 
-    text: () => JSON.stringify(latestTree),
+    text: () => root.container.innerHTML,
 
     jpeg: (options: { rotated?: boolean; quality?: number } = {}) => {
-      const screen = toElement(latestTree);
+      const screen = toScreen(root.container);
 
       if (!screen) {
         throw new Error('slashvibe-react: the screen must render one root element');
