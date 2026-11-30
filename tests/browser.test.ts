@@ -85,3 +85,42 @@ describe('joystick tilt', () => {
     expect(tiltFor(['ArrowLeft', 'ArrowRight'])).toEqual({ x: 0, y: 0 });
   });
 });
+
+describe('joystick drag', () => {
+  test('clicks once at the edge, re-arms near the center, clamps the knob', async () => {
+    const { dragStep } = await import('../src/runtime/controls');
+
+    const small = dragStep(3, 0, []);
+    expect(small.clicks).toEqual([]);
+    expect(small.tilt).toEqual({ x: 3, y: 0 });
+
+    const edge = dragStep(40, -5, []);
+    expect(edge.clicks).toEqual(['RIGHT']);
+    expect(edge.tilt.x).toBeCloseTo(13.9, 1);
+
+    const held = dragStep(45, 0, edge.fired);
+    expect(held.clicks).toEqual([]);
+
+    const between = dragStep(10, 0, held.fired);
+    expect(between.fired).toEqual(['RIGHT']);
+
+    const center = dragStep(2, 0, between.fired);
+    expect(center.fired).toEqual([]);
+
+    expect(dragStep(0, 30, []).clicks).toEqual(['DOWN']);
+    expect(dragStep(0, -30, []).clicks).toEqual(['UP']);
+  });
+
+  test('a diagonal sends both directions, sliding into it sends only the new one', async () => {
+    const { dragStep } = await import('../src/runtime/controls');
+
+    expect(dragStep(-30, -30, []).clicks).toEqual(['UP', 'LEFT']);
+    expect(dragStep(30, 30, []).clicks).toEqual(['DOWN', 'RIGHT']);
+
+    const up = dragStep(0, -30, []);
+    const upLeft = dragStep(-30, -30, up.fired);
+    expect(upLeft.clicks).toEqual(['LEFT']);
+
+    expect(dragStep(-30, -30, upLeft.fired).clicks).toEqual([]);
+  });
+});

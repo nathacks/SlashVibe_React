@@ -1,4 +1,4 @@
-import { type CSSProperties, type PointerEvent, type ReactNode, useEffect, useState } from 'react';
+import { type CSSProperties, type PointerEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { SlashVibeHost } from '../core/host';
 import type { Key, KeyRouter } from '../core/keys';
@@ -170,6 +170,92 @@ export function tiltFor(heldArrows: string[]) {
   return { x: (x / length) * KNOB_TRAVEL, y: (y / length) * KNOB_TRAVEL };
 }
 
+// sin(22.5°): splits the gate into 8 sectors, so a diagonal push holds both of its directions.
+const DIAGONAL_RATIO = Math.sin(Math.PI / 8);
+
+const NO_DIRECTIONS: Key[] = [];
+
+export interface DragStep {
+  tilt: { x: number; y: number };
+  clicks: Key[];
+  fired: Key[];
+}
+
+export function dragStep(offsetX: number, offsetY: number, fired: Key[]): DragStep {
+  const distance = Math.hypot(offsetX, offsetY);
+  const scale = distance > KNOB_TRAVEL ? KNOB_TRAVEL / distance : 1;
+  const tilt = { x: offsetX * scale, y: offsetY * scale };
+
+  // Back near the center re-arms the joystick; half the travel avoids a double click from jitter at the edge.
+  if (distance < KNOB_TRAVEL / 2) {
+    return { tilt, clicks: NO_DIRECTIONS, fired: NO_DIRECTIONS };
+  }
+
+  if (distance < KNOB_TRAVEL) {
+    return { tilt, clicks: NO_DIRECTIONS, fired };
+  }
+
+  const directions = directionsAt(offsetX, offsetY, distance);
+  const clicks = directions.filter((direction) => !fired.includes(direction));
+
+  return { tilt, clicks, fired: directions };
+}
+
+function directionsAt(offsetX: number, offsetY: number, distance: number): Key[] {
+  const directions: Key[] = [];
+  const threshold = distance * DIAGONAL_RATIO;
+
+  if (Math.abs(offsetY) >= threshold) {
+    directions.push(offsetY > 0 ? 'DOWN' : 'UP');
+  }
+
+  if (Math.abs(offsetX) >= threshold) {
+    directions.push(offsetX > 0 ? 'RIGHT' : 'LEFT');
+  }
+
+  return directions;
+}
+
+function useKnobDrag(keys: KeyRouter) {
+  const [dragTilt, setDragTilt] = useState<{ x: number; y: number } | null>(null);
+  const fired = useRef<Key[]>(NO_DIRECTIONS);
+  const dragging = useRef(false);
+
+  const follow = (event: PointerEvent<HTMLDivElement>) => {
+    const ring = event.currentTarget.getBoundingClientRect();
+    const offsetX = event.clientX - (ring.left + ring.width / 2);
+    const offsetY = event.clientY - (ring.top + ring.height / 2);
+
+    const step = dragStep(offsetX, offsetY, fired.current);
+    fired.current = step.fired;
+    setDragTilt(step.tilt);
+
+    for (const direction of step.clicks) {
+      keys.click(direction);
+    }
+  };
+
+  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    dragging.current = true;
+    follow(event);
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    if (dragging.current) {
+      follow(event);
+    }
+  };
+
+  const release = () => {
+    dragging.current = false;
+    fired.current = NO_DIRECTIONS;
+    setDragTilt(null);
+  };
+
+  return { dragTilt, handlers: { onPointerDown, onPointerMove, onPointerUp: release, onPointerCancel: release } };
+}
+
 function useArrowTilt() {
   const [heldArrows, setHeldArrows] = useState<string[]>([]);
 
@@ -204,7 +290,9 @@ function useArrowTilt() {
 }
 
 function Joystick({ keys }: ControlsProps) {
-  const tilt = useArrowTilt();
+  const arrowTilt = useArrowTilt();
+  const { dragTilt, handlers } = useKnobDrag(keys);
+  const tilt = dragTilt ?? arrowTilt;
 
   const arrow = (keyName: Key, label: string, symbol: string, position: CSSProperties) => (
     <button
@@ -223,9 +311,12 @@ function Joystick({ keys }: ControlsProps) {
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginLeft: 24 }}>
       <div style={{ position: 'relative', width: 150, height: 150 }}>
         <div
+          {...handlers}
           style={{
             position: 'absolute',
             inset: 25,
+            cursor: 'grab',
+            touchAction: 'none',
             border: '3px solid #222',
             borderRadius: '50%',
             background: '#f2f2f2',
@@ -242,7 +333,7 @@ function Joystick({ keys }: ControlsProps) {
               border: '3px solid #222',
               background: '#d8d8d8',
               transform: `translate(${tilt.x}px, ${tilt.y}px)`,
-              transition: 'transform 80ms ease-out',
+              transition: dragTilt ? 'none' : 'transform 80ms ease-out',
             }}
           />
         </div>
