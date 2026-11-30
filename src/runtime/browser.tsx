@@ -18,80 +18,119 @@ const KEYBOARD: Record<string, Key> = {
   ArrowRight: 'RIGHT',
 };
 
+const MIC_BUFFER_SIZE = 1024;
+
 export function createBrowserHost(config: Record<string, unknown> = {}): SlashVibeHost {
   const keys = new KeyRouter();
   const configListeners = new Set<(key: string) => void>();
-  const pageListeners = new Set<(m: unknown) => void>();
-  let audio: AudioContext | null = null;
+  const pageListeners = new Set<(message: unknown) => void>();
+  let speakerContext: AudioContext | null = null;
 
-  window.addEventListener('keydown', (e) => {
-    const key = KEYBOARD[e.code];
-    if (!key || e.repeat) return;
-    e.preventDefault();
-    if (key.startsWith('KEY')) keys.press(key);
-    else keys.click(key);
+  // KEY1-3 are real buttons (press, hold, release). The arrows only send clicks, like the joystick.
+  window.addEventListener('keydown', (event) => {
+    const key = KEYBOARD[event.code];
+    if (!key || event.repeat) {
+      return;
+    }
+
+    event.preventDefault();
+
+    if (key.startsWith('KEY')) {
+      keys.press(key);
+    } else {
+      keys.click(key);
+    }
   });
-  window.addEventListener('keyup', (e) => {
-    const key = KEYBOARD[e.code];
-    if (key?.startsWith('KEY')) keys.release(key);
+
+  window.addEventListener('keyup', (event) => {
+    const key = KEYBOARD[event.code];
+
+    if (key?.startsWith('KEY')) {
+      keys.release(key);
+    }
   });
 
   return {
     keys,
+
     config: {
       get: (key) => config[key],
+
       onChange: (listener) => {
         configListeners.add(listener);
         return () => configListeners.delete(listener);
       },
     },
-    log: (message, level = 'info') => console.log(`[${level}] ${message}`),
+
+    log: (message, level = 'info') => {
+      console.log(`[${level}] ${message}`);
+    },
+
     setBadge: (text) => {
       document.title = text ? `(${text}) preview` : 'preview';
     },
+
     page: {
-      post: (message) => console.debug('page.post', message),
+      post: (message) => {
+        console.debug('page.post', message);
+      },
+
       onMessage: (listener) => {
         pageListeners.add(listener);
         return () => pageListeners.delete(listener);
       },
     },
+
     playSpeaker(pcm) {
-      audio ??= new AudioContext({ sampleRate: SPEAKER_RATE });
+      speakerContext ??= new AudioContext({ sampleRate: SPEAKER_RATE });
+
       const samples = new Int16Array(pcm.buffer, pcm.byteOffset, pcm.length / 2);
-      const buffer = audio.createBuffer(1, samples.length, SPEAKER_RATE);
-      buffer.getChannelData(0).set(Array.from(samples, (s) => s / 32768));
-      const source = audio.createBufferSource();
+      const floats = Array.from(samples, (sample) => sample / 32768);
+
+      const buffer = speakerContext.createBuffer(1, samples.length, SPEAKER_RATE);
+      buffer.getChannelData(0).set(floats);
+
+      const source = speakerContext.createBufferSource();
       source.buffer = buffer;
-      source.connect(audio.destination);
+      source.connect(speakerContext.destination);
       source.start();
     },
+
     listen(onFrame, onUnavailable) {
       let stopped = false;
       let cleanup = () => {};
-      navigator.mediaDevices.getUserMedia({ audio: true }).then(
-        (stream) => {
-          if (stopped) return stream.getTracks().forEach((t) => t.stop());
-          const ctx = new AudioContext({ sampleRate: MIC_RATE });
-          const input = ctx.createMediaStreamSource(stream);
-          const proc = ctx.createScriptProcessor(1024, 1, 1);
-          proc.onaudioprocess = (e) => {
-            const f = e.inputBuffer.getChannelData(0);
-            const pcm = new Int16Array(f.length);
-            for (let i = 0; i < f.length; i += 1) pcm[i] = Math.max(-1, Math.min(1, f[i])) * 32767;
-            onFrame(new Uint8Array(pcm.buffer));
-          };
-          input.connect(proc);
-          proc.connect(ctx.destination);
-          cleanup = () => {
-            proc.disconnect();
-            input.disconnect();
-            stream.getTracks().forEach((t) => t.stop());
-            ctx.close();
-          };
-        },
-        (error) => onUnavailable?.(String(error)),
-      );
+
+      const start = (stream: MediaStream) => {
+        // listen() was already stopped while the browser was asking for the mic.
+        if (stopped) {
+          stopTracks(stream);
+          return;
+        }
+
+        const micContext = new AudioContext({ sampleRate: MIC_RATE });
+        const input = micContext.createMediaStreamSource(stream);
+        const processor = micContext.createScriptProcessor(MIC_BUFFER_SIZE, 1, 1);
+
+        processor.onaudioprocess = (event) => {
+          const floats = event.inputBuffer.getChannelData(0);
+          onFrame(toPcm16(floats));
+        };
+
+        input.connect(processor);
+        processor.connect(micContext.destination);
+
+        cleanup = () => {
+          processor.disconnect();
+          input.disconnect();
+          stopTracks(stream);
+          micContext.close();
+        };
+      };
+
+      navigator.mediaDevices.getUserMedia({ audio: true }).then(start, (error) => {
+        onUnavailable?.(String(error));
+      });
+
       return () => {
         stopped = true;
         cleanup();
@@ -105,5 +144,23 @@ export function mountPreview(element: ReactNode, container: HTMLElement, host: S
   container.style.height = `${LOGICAL_HEIGHT}px`;
   container.style.overflow = 'hidden';
   container.style.position = 'relative';
+
   createRoot(container).render(<SlashVibeProvider host={host}>{element}</SlashVibeProvider>);
+}
+
+function toPcm16(floats: Float32Array): Uint8Array {
+  const pcm = new Int16Array(floats.length);
+
+  for (let i = 0; i < floats.length; i += 1) {
+    const clamped = Math.max(-1, Math.min(1, floats[i]));
+    pcm[i] = clamped * 32767;
+  }
+
+  return new Uint8Array(pcm.buffer);
+}
+
+function stopTracks(stream: MediaStream): void {
+  for (const track of stream.getTracks()) {
+    track.stop();
+  }
 }

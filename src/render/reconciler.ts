@@ -19,20 +19,31 @@ export interface Container {
   onCommit: () => void;
 }
 
-const insert = (list: HostNode[], child: HostNode, before: HostNode) => {
-  const at = list.indexOf(child);
-  if (at >= 0) list.splice(at, 1);
-  list.splice(list.indexOf(before), 0, child);
-};
-const remove = (list: HostNode[], child: HostNode) => {
-  const at = list.indexOf(child);
-  if (at >= 0) list.splice(at, 1);
-};
-const append = (list: HostNode[], child: HostNode) => {
-  remove(list, child);
+function removeFrom(list: HostNode[], child: HostNode): void {
+  const index = list.indexOf(child);
+
+  if (index >= 0) {
+    list.splice(index, 1);
+  }
+}
+
+function appendTo(list: HostNode[], child: HostNode): void {
+  removeFrom(list, child);
   list.push(child);
-};
-const ownProps = ({ children, ...rest }: Record<string, unknown>) => rest;
+}
+
+function insertBefore(list: HostNode[], child: HostNode, before: HostNode): void {
+  removeFrom(list, child);
+
+  const index = list.indexOf(before);
+  list.splice(index, 0, child);
+}
+
+function ownProps(props: Record<string, unknown>): Record<string, unknown> {
+  const { children, ...rest } = props;
+
+  return rest;
+}
 
 let updatePriority = DefaultEventPriority;
 
@@ -54,30 +65,63 @@ const config: any = {
     props: ownProps(props),
     children: [],
   }),
+
   createTextInstance: (text: string): HostText => ({ text }),
-  appendInitialChild: (parent: HostElement, child: HostNode) => parent.children.push(child),
-  appendChild: (parent: HostElement, child: HostNode) => append(parent.children, child),
-  appendChildToContainer: (c: Container, child: HostNode) => append(c.children, child),
-  insertBefore: (parent: HostElement, child: HostNode, before: HostNode) => insert(parent.children, child, before),
-  insertInContainerBefore: (c: Container, child: HostNode, before: HostNode) => insert(c.children, child, before),
-  removeChild: (parent: HostElement, child: HostNode) => remove(parent.children, child),
-  removeChildFromContainer: (c: Container, child: HostNode) => remove(c.children, child),
-  clearContainer: (c: Container) => {
-    c.children = [];
+
+  appendInitialChild: (parent: HostElement, child: HostNode) => {
+    parent.children.push(child);
   },
-  commitUpdate: (instance: HostElement, _type: string, _old: unknown, next: Record<string, unknown>) => {
-    instance.props = ownProps(next);
+
+  appendChild: (parent: HostElement, child: HostNode) => {
+    appendTo(parent.children, child);
   },
-  commitTextUpdate: (text: HostText, _old: string, next: string) => {
-    text.text = next;
+
+  appendChildToContainer: (container: Container, child: HostNode) => {
+    appendTo(container.children, child);
   },
+
+  insertBefore: (parent: HostElement, child: HostNode, before: HostNode) => {
+    insertBefore(parent.children, child, before);
+  },
+
+  insertInContainerBefore: (container: Container, child: HostNode, before: HostNode) => {
+    insertBefore(container.children, child, before);
+  },
+
+  removeChild: (parent: HostElement, child: HostNode) => {
+    removeFrom(parent.children, child);
+  },
+
+  removeChildFromContainer: (container: Container, child: HostNode) => {
+    removeFrom(container.children, child);
+  },
+
+  clearContainer: (container: Container) => {
+    container.children = [];
+  },
+
+  commitUpdate: (instance: HostElement, _type: string, _oldProps: unknown, newProps: Record<string, unknown>) => {
+    instance.props = ownProps(newProps);
+  },
+
+  commitTextUpdate: (textInstance: HostText, _oldText: string, newText: string) => {
+    textInstance.text = newText;
+  },
+
+  prepareForCommit: () => null,
+  resetAfterCommit: (container: Container) => container.onCommit(),
+
+  setCurrentUpdatePriority: (priority: number) => {
+    updatePriority = priority;
+  },
+  getCurrentUpdatePriority: () => updatePriority,
+  resolveUpdatePriority: () => updatePriority || DefaultEventPriority,
+
   finalizeInitialChildren: () => false,
   shouldSetTextContent: () => false,
   getRootHostContext: () => ({}),
-  getChildHostContext: (parent: object) => parent,
+  getChildHostContext: (parentContext: object) => parentContext,
   getPublicInstance: (instance: HostNode) => instance,
-  prepareForCommit: () => null,
-  resetAfterCommit: (c: Container) => c.onCommit(),
   preparePortalMount: () => {},
   resetTextContent: () => {},
   commitMount: () => {},
@@ -91,11 +135,6 @@ const config: any = {
   afterActiveInstanceBlur: () => {},
   prepareScopeUpdate: () => {},
   getInstanceFromScope: () => null,
-  setCurrentUpdatePriority: (p: number) => {
-    updatePriority = p;
-  },
-  getCurrentUpdatePriority: () => updatePriority,
-  resolveUpdatePriority: () => updatePriority || DefaultEventPriority,
   resetFormInstance: () => {},
   requestPostPaintCallback: () => {},
   shouldAttemptEagerTransition: () => false,
@@ -114,25 +153,32 @@ const config: any = {
 const renderer = Reconciler(config);
 
 export function createRoot(onCommit: (children: HostNode[]) => void) {
-  const container: Container = { children: [], onCommit: () => onCommit(container.children) };
-  const report = (error: unknown) => console.error(error);
+  const container: Container = {
+    children: [],
+    onCommit: () => onCommit(container.children),
+  };
+
+  const reportError = (error: unknown) => console.error(error);
+
   const root = renderer.createContainer(
     container,
     LegacyRoot,
-    null,
-    false,
-    null,
-    '',
-    report,
-    report,
-    report,
-    () => {},
-    null,
+    null, // hydrationCallbacks
+    false, // isStrictMode
+    null, // concurrentUpdatesByDefaultOverride
+    '', // identifierPrefix
+    reportError, // onUncaughtError
+    reportError, // onCaughtError
+    reportError, // onRecoverableError
+    () => {}, // onDefaultTransitionIndicator
+    null, // transitionCallbacks
   );
+
   return {
     render(element: ReactNode) {
       renderer.updateContainer(element, root, null, null);
     },
+
     unmount() {
       renderer.updateContainer(null, root, null, null);
     },
@@ -140,13 +186,30 @@ export function createRoot(onCommit: (children: HostNode[]) => void) {
 }
 
 export function toElement(nodes: HostNode[]): ReactElement | null {
-  const convert = (node: HostNode): ReactNode => {
-    if ('text' in node) return node.text;
-    const props: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(node.props))
-      if (typeof v !== 'function' && k !== 'key' && k !== 'ref') props[k] = v;
-    return createElement(node.type, props, ...node.children.map(convert));
-  };
-  if (nodes.length !== 1 || 'text' in nodes[0]) return null;
-  return convert(nodes[0]) as ReactElement;
+  if (nodes.length !== 1 || 'text' in nodes[0]) {
+    return null;
+  }
+
+  return toReactNode(nodes[0]) as ReactElement;
+}
+
+function toReactNode(node: HostNode): ReactNode {
+  if ('text' in node) {
+    return node.text;
+  }
+
+  // Satori only reads plain data: leave out event handlers, `key` and `ref`.
+  const props: Record<string, unknown> = {};
+
+  for (const [name, value] of Object.entries(node.props)) {
+    const isPlainData = typeof value !== 'function' && name !== 'key' && name !== 'ref';
+
+    if (isPlainData) {
+      props[name] = value;
+    }
+  }
+
+  const children = node.children.map(toReactNode);
+
+  return createElement(node.type, props, ...children);
 }

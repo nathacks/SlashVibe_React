@@ -1,6 +1,9 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { DEFAULT_FONTS, FONT_LICENSES, type FontEntry, type FontSpec, wasmPaths } from './assets';
+import { hostTarget, NATIVE_PACKAGES, stageNatives, type Target, targetInfo } from './natives';
+
+export type Engine = 'node' | 'bun';
 
 export interface BuildOptions {
   entry: string;
@@ -11,22 +14,56 @@ export interface BuildOptions {
   fonts?: FontSpec[];
   zip?: boolean;
   minify?: boolean;
+  engine?: Engine;
+  targets?: Target[];
 }
 
-const production = { 'process.env.NODE_ENV': '"production"' };
-
-async function bundle(options: Parameters<typeof Bun.build>[0]) {
-  const result = await Bun.build({ define: production, ...options });
-  if (!result.success) throw new AggregateError(result.logs, 'slashvibe-react: bundling failed');
+export interface BuiltPlugin {
+  target: Target;
+  dir: string;
+  zip: string | null;
 }
 
-export async function buildPlugin(options: BuildOptions): Promise<{ dir: string; zip: string | null }> {
+const NODE_ENGINE = { type: 'node', version: '22.4' };
+
+export async function buildPlugin(options: BuildOptions): Promise<BuiltPlugin[]> {
   const outDir = path.resolve(options.outDir ?? 'dist');
-  const dir = path.join(outDir, options.name);
-  const fonts = options.fonts ?? DEFAULT_FONTS;
-  rmSync(dir, { recursive: true, force: true });
-  mkdirSync(path.join(dir, 'assets', 'fonts'), { recursive: true });
+  const engine = options.engine ?? 'node';
 
+  // Without explicit targets the plugin keeps its plain name, for local installs and smoke tests.
+  const targets = options.targets ?? [hostTarget()];
+  const suffixed = options.targets !== undefined;
+
+  const built: BuiltPlugin[] = [];
+
+  for (const target of targets) {
+    const folderName = suffixed ? `${options.name}-${target}` : options.name;
+    const dir = path.join(outDir, folderName);
+
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(path.join(dir, 'assets', 'fonts'), { recursive: true });
+
+    const natives = stageNatives(target);
+    const entry =
+      engine === 'bun'
+        ? await compileForBun(options, dir, target, natives)
+        : await bundleForNode(options, dir, natives);
+
+    if (options.page) {
+      await buildPage(dir, options.page);
+    }
+
+    copyAssets(dir, options.fonts);
+    writeManifest(options.manifest, dir, engine, entry);
+
+    const zip = options.zip ? zipFolder(dir, outDir, folderName) : null;
+    built.push({ target, dir, zip });
+  }
+
+  return built;
+}
+
+async function bundleForNode(options: BuildOptions, dir: string, natives: string): Promise<string> {
   await bundle({
     entrypoints: [path.resolve(options.entry)],
     target: 'node',
@@ -34,47 +71,143 @@ export async function buildPlugin(options: BuildOptions): Promise<{ dir: string;
     outdir: dir,
     naming: 'main.js',
     minify: options.minify,
+    external: NATIVE_PACKAGES,
   });
 
-  if (options.page) {
-    mkdirSync(path.join(dir, 'page'), { recursive: true });
-    await bundle({
-      entrypoints: [path.resolve(options.page.entry)],
-      target: 'browser',
-      format: 'iife',
-      minify: true,
-      outdir: path.join(dir, 'page'),
-      naming: 'main.js',
-    });
-    const html = readFileSync(options.page.html, 'utf8');
-    if (/type=["']module["']/.test(html))
-      throw new Error('slashvibe-react: the page html must load ./main.js as a classic script, not type="module"');
-    writeFileSync(path.join(dir, 'page', 'index.html'), html);
-  }
-
-  const wasm = wasmPaths();
-  cpSync(wasm.layout, path.join(dir, 'assets/layout.wasm'));
-  cpSync(wasm.resvg, path.join(dir, 'assets/resvg.wasm'));
-  const entries: FontEntry[] = fonts.map((f, i) => {
-    const file = `${i}-${path.basename(f.path)}`;
-    cpSync(f.path, path.join(dir, 'assets/fonts', file));
-    return { name: f.name, weight: f.weight, style: f.style, file };
+  // Node loads the native packages at run time, next to main.js; .bin only holds dev launchers.
+  cpSync(natives, path.join(dir, 'node_modules'), {
+    recursive: true,
+    dereference: true,
+    filter: (source) => path.basename(source) !== '.bin',
   });
-  writeFileSync(path.join(dir, 'assets/fonts/fonts.json'), `${JSON.stringify(entries, null, 2)}\n`);
-  if (!options.fonts)
-    FONT_LICENSES.filter(existsSync).forEach((l, i) => cpSync(l, path.join(dir, `assets/fonts/LICENSE-${i}.txt`)));
 
-  cpSync(path.resolve(options.manifest), path.join(dir, 'manifest.json'));
   writeFileSync(path.join(dir, 'package.json'), '{ "type": "commonjs", "private": true }\n');
 
-  let zip: string | null = null;
-  if (options.zip) {
-    zip = path.join(outDir, `${options.name}.zip`);
-    rmSync(zip, { force: true });
-    const proc = Bun.spawnSync(['ditto', '-c', '-k', '--norsrc', '--noextattr', '--noqtn', '--keepParent', dir, zip]);
-    if (proc.exitCode !== 0) throw new Error(`ditto: ${proc.stderr.toString()}`);
+  return 'main.js';
+}
+
+async function compileForBun(options: BuildOptions, dir: string, target: Target, natives: string): Promise<string> {
+  const info = targetInfo(target);
+  const resvgBinding = path.join(natives, info.resvgBinding);
+
+  await bundle({
+    entrypoints: [path.resolve(options.entry)],
+    compile: { target: info.bunTarget, outfile: path.join(dir, info.executable) },
+    minify: options.minify,
+    // The Bun pipeline encodes with Bun.Image: sharp is never loaded there.
+    external: ['sharp'],
+    plugins: [embedResvgBinding(resvgBinding)],
+  });
+
+  return info.executable;
+}
+
+// resvg-js picks its binary at run time from process.platform; a cross build must point it at the target's one.
+function embedResvgBinding(bindingPath: string): Bun.BunPlugin {
+  return {
+    name: 'slashvibe-resvg-binding',
+
+    setup(build) {
+      build.onResolve({ filter: /^\.\/js-binding\.js$/ }, (args) => {
+        if (!args.importer.includes(`${path.sep}@resvg${path.sep}resvg-js${path.sep}`)) {
+          return undefined;
+        }
+
+        return { path: bindingPath };
+      });
+    },
+  };
+}
+
+function writeManifest(source: string, dir: string, engine: Engine, entry: string): void {
+  const manifest = JSON.parse(readFileSync(path.resolve(source), 'utf8'));
+  manifest.entry = entry;
+
+  // SlashVibe only knows node and python as engines: a compiled Bun plugin is a self-contained executable.
+  if (engine === 'bun') {
+    delete manifest.engine;
+  } else {
+    manifest.engine = manifest.engine?.type === 'node' ? manifest.engine : NODE_ENGINE;
   }
-  return { dir, zip };
+
+  writeFileSync(path.join(dir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+}
+
+async function bundle(options: Parameters<typeof Bun.build>[0]): Promise<void> {
+  const result = await Bun.build({
+    define: { 'process.env.NODE_ENV': '"production"' },
+    ...options,
+  });
+
+  if (!result.success) {
+    throw new AggregateError(result.logs, 'slashvibe-react: bundling failed');
+  }
+}
+
+async function buildPage(dir: string, page: { html: string; entry: string }): Promise<void> {
+  const pageDir = path.join(dir, 'page');
+  mkdirSync(pageDir, { recursive: true });
+
+  await bundle({
+    entrypoints: [path.resolve(page.entry)],
+    target: 'browser',
+    format: 'iife',
+    minify: true,
+    outdir: pageDir,
+    naming: 'main.js',
+  });
+
+  const html = readFileSync(page.html, 'utf8');
+
+  if (/type=["']module["']/.test(html)) {
+    throw new Error('slashvibe-react: the page html must load ./main.js as a classic script, not type="module"');
+  }
+
+  writeFileSync(path.join(pageDir, 'index.html'), html);
+}
+
+function copyAssets(dir: string, customFonts: FontSpec[] | undefined): void {
+  const assetsDir = path.join(dir, 'assets');
+  const fontsDir = path.join(assetsDir, 'fonts');
+
+  const wasm = wasmPaths();
+  cpSync(wasm.layout, path.join(assetsDir, 'layout.wasm'));
+  cpSync(wasm.resvg, path.join(assetsDir, 'resvg.wasm'));
+
+  const fonts = customFonts ?? DEFAULT_FONTS;
+
+  // The index prefix keeps two fonts with the same file name apart.
+  const entries: FontEntry[] = fonts.map((font, index) => {
+    const file = `${index}-${path.basename(font.path)}`;
+    cpSync(font.path, path.join(fontsDir, file));
+
+    return { name: font.name, weight: font.weight, style: font.style, file };
+  });
+
+  writeFileSync(path.join(fontsDir, 'fonts.json'), `${JSON.stringify(entries, null, 2)}\n`);
+
+  // Our default fonts ship with their license; custom fonts are the caller's business.
+  if (!customFonts) {
+    FONT_LICENSES.filter(existsSync).forEach((license, index) => {
+      cpSync(license, path.join(fontsDir, `LICENSE-${index}.txt`));
+    });
+  }
+}
+
+function zipFolder(dir: string, outDir: string, name: string): string {
+  const zip = path.join(outDir, `${name}.zip`);
+  rmSync(zip, { force: true });
+
+  // macOS `ditto` without resource forks or extended attributes, so the zip stays clean on other systems.
+  const command = ['ditto', '-c', '-k', '--norsrc', '--noextattr', '--noqtn', '--keepParent', dir, zip];
+  const result = Bun.spawnSync(command);
+
+  if (result.exitCode !== 0) {
+    throw new Error(`ditto: ${result.stderr.toString()}`);
+  }
+
+  return zip;
 }
 
 export { DEFAULT_FONTS, type FontSpec } from './assets';
+export { ALL_TARGETS, type Target } from './natives';

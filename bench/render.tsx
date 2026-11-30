@@ -1,0 +1,110 @@
+import { Box, Text } from '../src';
+import { createRoot, toElement } from '../src/render/reconciler';
+import { DEFAULT_FONTS, initRasterForDev, rasterize } from '../src/tooling/dev';
+
+type RootElement = ReturnType<typeof toElement>;
+
+const ROWS = ['api', 'web', 'db', 'cache', 'queue', 'worker', 'proxy', 'cron'];
+const WARMUP_FRAMES = 5;
+
+function Screen({ n }: { n: number }) {
+  return (
+    <Box
+      style={{
+        width: 800,
+        height: 480,
+        flexDirection: 'column',
+        background: '#0b0b0f',
+        color: '#eee',
+        fontFamily: 'Geist',
+        padding: 24,
+      }}
+    >
+      <Text style={{ fontSize: 36, fontWeight: 700 }}>{`Containers ${n}`}</Text>
+
+      {ROWS.map((name, i) => (
+        <Box
+          key={name}
+          style={{
+            justifyContent: 'space-between',
+            padding: 8,
+            background: i === n % 8 ? '#223' : 'transparent',
+            borderRadius: 8,
+          }}
+        >
+          <Text style={{ fontSize: 22 }}>{name}</Text>
+          <Box style={{ width: (i * 25 + n) % 200, height: 12, background: '#4af', borderRadius: 6 }} />
+        </Box>
+      ))}
+    </Box>
+  );
+}
+
+async function time(label: string, frame: (i: number) => Promise<Buffer>, count = 60) {
+  for (let i = 0; i < WARMUP_FRAMES; i += 1) {
+    await frame(i);
+  }
+
+  const start = performance.now();
+  let bytes = 0;
+
+  for (let i = 0; i < count; i += 1) {
+    const output = await frame(i);
+    bytes += output.length;
+  }
+
+  const msPerFrame = (performance.now() - start) / count;
+  const kbPerFrame = bytes / count / 1024;
+
+  console.log(`${label.padEnd(20)} ${msPerFrame.toFixed(1)} ms  ${kbPerFrame.toFixed(1)} KB`);
+}
+
+const engine = typeof Bun !== 'undefined' ? `Bun ${Bun.version}` : `Node ${process.versions.node}`;
+console.log(`${engine}, ${process.platform}-${process.arch}`);
+
+for (const pipeline of ['wasm', 'native'] as const) {
+  const backend = await initRasterForDev(DEFAULT_FONTS, pipeline);
+
+  await time(`${backend} changed`, (i) => rasterize(<Screen n={i} />));
+  await time(`${backend} unchanged`, () => rasterize(<Screen n={1} />));
+}
+
+let onCommit: (screen: RootElement) => void = () => {};
+const root = createRoot((children) => onCommit(toElement(children)));
+
+function renderAndWaitForCommit(n: number): Promise<RootElement> {
+  return new Promise((resolve) => {
+    onCommit = resolve;
+    root.render(<Screen n={n} />);
+  });
+}
+
+await time('React commit only', async (i) => {
+  const screen = await renderAndWaitForCommit(i);
+  return Buffer.from(JSON.stringify(screen?.type ?? ''));
+});
+
+await time('React + frame', async (i) => {
+  const screen = await renderAndWaitForCommit(i + 1000);
+
+  if (!screen) {
+    throw new Error('no root element');
+  }
+
+  return rasterize(screen);
+});
+
+function sdkTree(n: number) {
+  return {
+    type: 'stack',
+    children: [
+      { type: 'text', text: `Containers ${n}`, style: 'title' },
+      { type: 'list', items: ROWS.map((title) => ({ title })), selected: n % 8 },
+    ],
+  };
+}
+
+await time('SDK ViewNode JSON', async (i) => {
+  const message = { op: 'displayView', tree: sdkTree(i) };
+  return Buffer.from(JSON.stringify(message));
+});

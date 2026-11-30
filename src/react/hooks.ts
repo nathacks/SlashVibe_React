@@ -4,27 +4,46 @@ import { useHost } from './context';
 
 export function useKeys(map: KeyMap, { modal = false }: { modal?: boolean } = {}): void {
   const { keys } = useHost();
-  const latest = useRef(map);
-  latest.current = map;
-  const id = useRef<number | null>(null);
+
+  const latestMap = useRef(map);
+  latestMap.current = map;
+
+  const layerId = useRef<number | null>(null);
+
   useEffect(() => {
-    id.current = keys.register(latest.current, modal);
-    return () => keys.unregister(id.current!);
+    layerId.current = keys.register(latestMap.current, modal);
+
+    return () => keys.unregister(layerId.current!);
   }, [keys, modal]);
+
+  // Runs after every render so the layer always calls the latest handlers.
   useEffect(() => {
-    if (id.current != null) keys.update(id.current, map);
+    if (layerId.current != null) {
+      keys.update(layerId.current, map);
+    }
   });
 }
 
 export function useConfig<T = unknown>(key: string): T | undefined {
   const { config } = useHost();
-  return useSyncExternalStore(
-    (notify) => config.onChange((changed) => changed === key && notify()),
-    () => config.get(key) as T | undefined,
-  );
+
+  const subscribe = (notify: () => void) => {
+    return config.onChange((changedKey) => {
+      if (changedKey === key) {
+        notify();
+      }
+    });
+  };
+
+  const read = () => config.get(key) as T | undefined;
+
+  return useSyncExternalStore(subscribe, read);
 }
 
 export function useBadge(text: string | null): void {
   const host = useHost();
-  useEffect(() => host.setBadge(text), [host, text]);
+
+  useEffect(() => {
+    host.setBadge(text);
+  }, [host, text]);
 }

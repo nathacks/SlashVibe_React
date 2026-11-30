@@ -1,13 +1,11 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import type { ReactNode } from 'react';
 import sv from 'slashvibe';
 import { type SlashVibeHost, SPEAKER_CHUNK_BYTES } from '../core/host';
 import { type Key, KeyRouter } from '../core/keys';
 import { SlashVibeProvider } from '../react';
-import { initRaster, rasterize } from '../render/raster';
+import { rasterize } from '../render/raster';
 import { createRoot, toElement } from '../render/reconciler';
-import type { FontEntry } from '../tooling/assets';
+import { defaultAssetsDir, loadAssets } from './assets';
 
 export interface PluginApp {
   element: ReactNode;
@@ -19,72 +17,89 @@ export interface RunOptions {
   fps?: 15 | 30 | 45 | 60;
 }
 
-const defaultAssetsDir = () => path.join(path.dirname(process.argv[1]), 'assets');
+type Screen = ReturnType<typeof toElement>;
 
-async function loadAssets(dir: string) {
-  const read = (...p: string[]) => fs.readFileSync(path.join(dir, ...p));
-  const entries: FontEntry[] = JSON.parse(read('fonts', 'fonts.json').toString('utf8'));
-  await initRaster({
-    layoutWasm: read('layout.wasm'),
-    resvgWasm: read('resvg.wasm'),
-    fonts: entries.map((f) => ({ name: f.name, weight: f.weight, style: f.style, data: read('fonts', f.file) })),
-  });
-}
-
+const DEFAULT_FPS = 15;
 const KEEPALIVE_MS = 1000;
+const SPEAKER_CHUNK_MS = 20;
+const ARROWS = ['UP', 'DOWN', 'LEFT', 'RIGHT'];
 
 export function runPlugin(setup: (host: SlashVibeHost) => PluginApp, options: RunOptions = {}): void {
-  let visible = false;
-  let lastFrame: Buffer | null = null;
-  let rendering = false;
-  let pending: ReturnType<typeof toElement> = null;
-  let keepalive: ReturnType<typeof setInterval> | undefined;
-  let speakerTimer: ReturnType<typeof setInterval> | undefined;
-  let speakerQueue: Buffer[] = [];
+  const fps = options.fps ?? DEFAULT_FPS;
+  const frameMs = 1000 / fps;
+  const keys = new KeyRouter();
+
   let app: PluginApp | null = null;
   let root: ReturnType<typeof createRoot> | null = null;
+  let visible = false;
+  let keepalive: ReturnType<typeof setInterval> | undefined;
 
-  const keys = new KeyRouter();
+  let speakerQueue: Buffer[] = [];
+  let speakerTimer: ReturnType<typeof setInterval> | undefined;
+
+  function queueSpeaker(pcm: Uint8Array) {
+    // The device takes fixed-size chunks: the last one is padded with silence.
+    for (let offset = 0; offset < pcm.length; offset += SPEAKER_CHUNK_BYTES) {
+      const length = Math.min(SPEAKER_CHUNK_BYTES, pcm.length - offset);
+      const chunk = Buffer.alloc(SPEAKER_CHUNK_BYTES);
+
+      Buffer.from(pcm.buffer, pcm.byteOffset + offset, length).copy(chunk);
+      speakerQueue.push(chunk);
+    }
+
+    speakerTimer ??= setInterval(sendNextSpeakerChunk, SPEAKER_CHUNK_MS);
+  }
+
+  function sendNextSpeakerChunk() {
+    const chunk = speakerQueue.shift();
+
+    if (!chunk || !visible) {
+      clearInterval(speakerTimer);
+      speakerTimer = undefined;
+      speakerQueue = [];
+      return;
+    }
+
+    sv.device.sendSpeaker(chunk);
+  }
+
   const host: SlashVibeHost = {
     keys,
+
     config: {
       get: (key) => sv.config.get(key),
+
       onChange: (listener) => {
-        const s = sv.config.onChange((c) => listener(c.key));
-        return () => s.dispose();
+        const subscription = sv.config.onChange((change) => listener(change.key));
+        return () => subscription.dispose();
       },
     },
+
     log: (message, level) => sv.log(message, level),
+
     setBadge: (text) => sv.sidebar.setBadge(text),
+
     page: {
       post: (message) => sv.page.post(message as never),
+
       onMessage: (listener) => {
-        const s = sv.page.onMessage(listener);
-        return () => s.dispose();
+        const subscription = sv.page.onMessage(listener);
+        return () => subscription.dispose();
       },
     },
+
     playSpeaker(pcm) {
-      if (!visible) return;
-      for (let at = 0; at < pcm.length; at += SPEAKER_CHUNK_BYTES) {
-        const chunk = Buffer.alloc(SPEAKER_CHUNK_BYTES);
-        Buffer.from(pcm.buffer, pcm.byteOffset + at, Math.min(SPEAKER_CHUNK_BYTES, pcm.length - at)).copy(chunk);
-        speakerQueue.push(chunk);
+      if (visible) {
+        queueSpeaker(pcm);
       }
-      speakerTimer ??= setInterval(() => {
-        const chunk = speakerQueue.shift();
-        if (!chunk || !visible) {
-          clearInterval(speakerTimer);
-          speakerTimer = undefined;
-          speakerQueue = [];
-          return;
-        }
-        sv.device.sendSpeaker(chunk);
-      }, 20);
     },
+
     listen(onFrame, onUnavailable) {
       const frames = sv.mic.onFrame((pcm) => onFrame(pcm));
       const denied = sv.mic.onDenied((reason) => onUnavailable?.(reason));
+
       sv.mic.subscribe('deviceMic');
+
       return () => {
         frames.dispose();
         denied.dispose();
@@ -93,56 +108,114 @@ export function runPlugin(setup: (host: SlashVibeHost) => PluginApp, options: Ru
     },
   };
 
-  async function paint(element: ReturnType<typeof toElement>) {
-    pending = element;
-    if (rendering) return;
-    rendering = true;
-    while (pending) {
-      const next = pending;
-      pending = null;
+  let pendingScreen: Screen = null;
+  let painting = false;
+  let lastPaintAt = 0;
+  let lastFrame: Buffer | null = null;
+
+  function sendLastFrame() {
+    if (visible && lastFrame) {
+      sv.device.sendFrame(lastFrame);
+    }
+  }
+
+  async function paint(screen: Screen) {
+    pendingScreen = screen;
+
+    // A paint is already running: it will pick up this screen when it is done.
+    if (painting) {
+      return;
+    }
+
+    painting = true;
+
+    while (pendingScreen) {
+      // PluginLink asks plugins to self-throttle to their fps tier; commits in between collapse into the latest.
+      const wait = lastPaintAt + frameMs - performance.now();
+      if (wait > 0) {
+        await sleep(wait);
+      }
+
+      const next = pendingScreen;
+      pendingScreen = null;
+      lastPaintAt = performance.now();
+
       try {
-        lastFrame = await rasterize(next);
-        if (visible) sv.device.sendFrame(lastFrame);
+        const frame = await rasterize(next);
+
+        // rasterize() returns the very same buffer when the screen did not change.
+        if (frame === lastFrame) {
+          continue;
+        }
+
+        lastFrame = frame;
+        sendLastFrame();
       } catch (error) {
         sv.log(`render: ${(error as Error).message}`, 'error');
       }
     }
-    rendering = false;
+
+    painting = false;
+  }
+
+  function listenToDevice() {
+    sv.device.onVisible(() => {
+      visible = true;
+      sendLastFrame();
+    });
+
+    sv.device.onHidden(() => {
+      visible = false;
+    });
+
+    sv.device.onKeyEvent((event) => {
+      const key = `KEY${event.key}` as Key;
+
+      if (event.pressed) {
+        keys.press(key);
+      } else {
+        keys.release(key);
+      }
+    });
+
+    sv.device.onKey((click) => {
+      if (ARROWS.includes(click.key)) {
+        keys.click(click.key as Key);
+      }
+    });
+
+    sv.device.onJoystick((event) => {
+      if (event.reset) {
+        keys.reset();
+      }
+    });
   }
 
   sv.run({
     async activate() {
-      await loadAssets(options.assetsDir ?? defaultAssetsDir());
-      sv.device.onVisible(() => {
-        visible = true;
-        if (lastFrame) sv.device.sendFrame(lastFrame);
-      });
-      sv.device.onHidden(() => {
-        visible = false;
-      });
-      sv.device.onKeyEvent((e) => (e.pressed ? keys.press(`KEY${e.key}` as Key) : keys.release(`KEY${e.key}` as Key)));
-      sv.device.onKey((click) => {
-        if (click.key === 'UP' || click.key === 'DOWN' || click.key === 'LEFT' || click.key === 'RIGHT')
-          keys.click(click.key);
-      });
-      sv.device.onJoystick((e) => {
-        if (e.reset) keys.reset();
-      });
-      keepalive = setInterval(() => {
-        if (visible && lastFrame) sv.device.sendFrame(lastFrame);
-      }, KEEPALIVE_MS);
+      await loadAssets(options.assetsDir ?? defaultAssetsDir(), (message, level) => sv.log(message, level));
+
+      listenToDevice();
+      keepalive = setInterval(sendLastFrame, KEEPALIVE_MS);
 
       app = setup(host);
       root = createRoot((children) => paint(toElement(children)));
       root.render(<SlashVibeProvider host={host}>{app.element}</SlashVibeProvider>);
-      sv.device.start(options.fps ?? 15);
+
+      sv.device.start(fps);
     },
+
     async deactivate() {
       clearInterval(keepalive);
       clearInterval(speakerTimer);
       keys.reset();
+
       await app?.stop?.();
       root?.unmount();
     },
   });
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }

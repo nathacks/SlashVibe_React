@@ -9,6 +9,10 @@ export function SlashVibeProvider({ host, children }: { host: SlashVibeHost; chi
 
 export function useHost(): SlashVibeHost {
   const host = useContext(HostContext);
-  if (!host) throw new Error('useHost: render inside <SlashVibeProvider>');
+
+  if (!host) {
+    throw new Error('useHost: render inside <SlashVibeProvider>');
+  }
+
   return host;
 }

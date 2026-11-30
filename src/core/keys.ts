@@ -18,82 +18,136 @@ interface Layer {
   modal: boolean;
 }
 
+interface PressedKey {
+  binding: Binding;
+  holdTimer?: ReturnType<typeof setTimeout>;
+  holdFired: boolean;
+}
+
 const DEFAULT_HOLD_MS = 1000;
 
 export class KeyRouter {
   private layers: Layer[] = [];
   private nextId = 1;
-  private active = new Map<Key, { binding: Binding; timer?: ReturnType<typeof setTimeout>; fired: boolean }>();
+  private pressed = new Map<Key, PressedKey>();
 
   register(map: KeyMap, modal = false): number {
-    const id = this.nextId++;
+    const id = this.nextId;
+    this.nextId += 1;
+
     this.layers.push({ id, map, modal });
+
     return id;
   }
 
   update(id: number, map: KeyMap): void {
-    const layer = this.layers.find((l) => l.id === id);
-    if (layer) layer.map = map;
+    const layer = this.layers.find((candidate) => candidate.id === id);
+
+    if (layer) {
+      layer.map = map;
+    }
   }
 
   unregister(id: number): void {
-    this.layers = this.layers.filter((l) => l.id !== id);
-  }
-
-  private binding(key: Key): Binding | null {
-    for (let i = this.layers.length - 1; i >= 0; i -= 1) {
-      const layer = this.layers[i];
-      if (layer.map[key]) return layer.map[key];
-      if (layer.modal) return null;
-    }
-    return null;
+    this.layers = this.layers.filter((layer) => layer.id !== id);
   }
 
   press(key: Key): void {
     this.cancel(key);
-    const binding = this.binding(key);
-    if (!binding) return;
-    const entry: { binding: Binding; timer?: ReturnType<typeof setTimeout>; fired: boolean } = {
-      binding,
-      fired: false,
-    };
-    this.active.set(key, entry);
-    if (typeof binding === 'function') return;
+
+    const binding = this.findBinding(key);
+    if (!binding) {
+      return;
+    }
+
+    // Keep the binding found now: release() calls this one even if the layers change before it.
+    const pressed: PressedKey = { binding, holdFired: false };
+    this.pressed.set(key, pressed);
+
+    if (typeof binding === 'function') {
+      return;
+    }
+
     binding.onDown?.();
+
     if (binding.onHold) {
-      entry.timer = setTimeout(() => {
-        entry.fired = true;
+      const holdMs = binding.holdMs ?? DEFAULT_HOLD_MS;
+
+      pressed.holdTimer = setTimeout(() => {
+        pressed.holdFired = true;
         binding.onHold?.();
-      }, binding.holdMs ?? DEFAULT_HOLD_MS);
+      }, holdMs);
     }
   }
 
   release(key: Key): void {
-    const entry = this.active.get(key);
-    if (!entry) return;
-    this.active.delete(key);
-    clearTimeout(entry.timer);
-    const { binding } = entry;
-    if (typeof binding === 'function') return binding();
+    const pressed = this.pressed.get(key);
+    if (!pressed) {
+      return;
+    }
+
+    this.pressed.delete(key);
+    clearTimeout(pressed.holdTimer);
+
+    const { binding } = pressed;
+
+    if (typeof binding === 'function') {
+      binding();
+      return;
+    }
+
     binding.onUp?.();
-    if (!entry.fired) binding.onPress?.();
+
+    if (!pressed.holdFired) {
+      binding.onPress?.();
+    }
   }
 
   click(key: Key): void {
-    const binding = this.binding(key);
-    if (!binding) return;
-    if (typeof binding === 'function') binding();
-    else binding.onPress?.();
+    const binding = this.findBinding(key);
+    if (!binding) {
+      return;
+    }
+
+    if (typeof binding === 'function') {
+      binding();
+    } else {
+      binding.onPress?.();
+    }
   }
 
   reset(): void {
-    for (const entry of this.active.values()) clearTimeout(entry.timer);
-    this.active.clear();
+    for (const pressed of this.pressed.values()) {
+      clearTimeout(pressed.holdTimer);
+    }
+
+    this.pressed.clear();
+  }
+
+  private findBinding(key: Key): Binding | null {
+    for (let i = this.layers.length - 1; i >= 0; i -= 1) {
+      const layer = this.layers[i];
+      const binding = layer.map[key];
+
+      if (binding) {
+        return binding;
+      }
+
+      if (layer.modal) {
+        return null;
+      }
+    }
+
+    return null;
   }
 
   private cancel(key: Key): void {
-    const entry = this.active.get(key);
-    if (entry) clearTimeout(entry.timer);
-    this.active.delete(key);
+    const pressed = this.pressed.get(key);
+
+    if (pressed) {
+      clearTimeout(pressed.holdTimer);
+    }
+
+    this.pressed.delete(key);
   }
 }

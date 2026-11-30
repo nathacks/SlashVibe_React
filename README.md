@@ -6,11 +6,22 @@ you hooks for the keys, joystick, settings and sidebar, previews the same screen
 in a browser, and builds a plugin folder and zip that the SlashVibe app imports.
 
 ```
-React (hooks, state) → react-reconciler → Satori (flexbox → SVG) → resvg-wasm → rotate → JPEG → device
+React (hooks, state) → react-reconciler → Satori (flexbox → SVG) → resvg (native) → rotate + JPEG → device
 ```
 
-About 40–60 ms per frame, only on commits, plus a 1 s keep-alive. Pure JS and
-WASM: nothing is compiled on the user's Mac, and a plugin only needs Node.js 22.4+.
+Frames are drawn only on commits, at most at the fps tier, plus a 1 s
+keep-alive; a commit that changes no pixel sends nothing. A plugin runs on one
+of two engines, picked at build time:
+
+| Engine | The plugin is                                          | Rotate + JPEG | Frame (M2 Max) | The user installs |
+| ------ | ------------------------------------------------------ | ------------- | -------------- | ----------------- |
+| `bun`  | one self-contained executable per platform (~30–40 MB) | `Bun.Image`   | ~5 ms          | nothing           |
+| `node` | `main.js` and its native packages (~12–22 MB)          | `sharp`       | ~5.5 ms        | Node.js 22.4+     |
+
+If the native packages cannot load (another platform, a binary the OS
+refuses), the plugin falls back to resvg-wasm and jpeg-js, about 3–4× slower,
+and logs a warning. Rich screens cost more than these figures: ~25 ms for the
+Docker Guard screens, against ~80 ms on the fallback.
 
 ## Install
 
@@ -90,15 +101,27 @@ await buildPlugin({
   manifest: 'manifest.json',
   page: { html: 'src/page/index.html', entry: 'src/page/main.tsx' }, // optional
   zip: true,
+  engine: 'bun', // default 'node'
 });
-// → dist/my-plugin/ (Import Plugin… or plugin_sdk.sh sync) and dist/my-plugin.zip
+// → dist/my-plugin/ (Import Plugin… or plugin_sdk.sh sync) and dist/my-plugin.zip, for this machine
+
+await buildPlugin({ ...options, targets: ALL_TARGETS });
+// → dist/my-plugin-darwin-arm64/, -darwin-x64, -linux-x64, -linux-arm64, -win32-x64, each with its zip
 ```
+
+Without `targets` the build is for the machine that runs it. With `targets`
+the native packages of each platform are downloaded once into a cache
+(`bun add --os --cpu`), so every platform builds from one Mac. The manifest's
+`entry` and `engine` are written for the engine: a compiled Bun plugin is an
+executable with no `engine` field, since SlashVibe only knows `node` and
+`python`. The manifest has no platform field: each user must import the zip
+for their own platform.
 
 **Tests and snapshots** (`slashvibe-react/dev`):
 
 ```tsx
 import { createHeadlessHost, initRasterForDev, renderHeadless } from 'slashvibe-react/dev';
-await initRasterForDev();
+await initRasterForDev(); // the native pipeline; initRasterForDev(DEFAULT_FONTS, 'wasm') for the fallback
 const host = createHeadlessHost();
 const screen = renderHeadless(<Counter />, host);
 host.keys.press('KEY1');
@@ -117,7 +140,7 @@ await screen.jpeg(); // upright 800×480 JPEG; { rotated: true } for the device 
 | `useHost()`                                                                 | `log`, `page.post/onMessage`, `playSpeaker(pcm32k)`, `listen(onFrame)` (device mic, 16 kHz), `config`, `keys`                                                                                                                                                       |
 | `<Box>`, `<Text>`                                                           | A flex box, and one line of text cut with an ellipsis                                                                                                                                                                                                               |
 | `runPlugin(setup, { fps, assetsDir })`                                      | Runs the tree as a plugin: display session, frames on commit, keep-alive, keys, speaker pacing (20 ms chunks, dropped while hidden)                                                                                                                                 |
-| `buildPlugin(options)`                                                      | Bundles `main.js` (CommonJS) and the page (classic script), copies the WASM modules and fonts to `assets/`, writes the manifest and zips                                                                                                                            |
+| `buildPlugin(options)`, `ALL_TARGETS`                                       | Builds one plugin per target: a Bun executable or `main.js` with its native packages, the page (classic script), the WASM modules and fonts in `assets/`, the manifest, and the zip                                                                                 |
 | `createBrowserHost`, `mountPreview`                                         | The preview                                                                                                                                                                                                                                                         |
 | `createHeadlessHost`, `renderHeadless`, `initRasterForDev`, `DEFAULT_FONTS` | Tests and snapshots                                                                                                                                                                                                                                                 |
 
@@ -133,9 +156,9 @@ animations. Fonts: Geist and Geist Mono by default (`DEFAULT_FONTS`, OFL); pass
 
 | Rule                                                                                  | How                                                                                  |
 | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| The app runs `main.js` with Node and installs nothing                                 | Everything is bundled into `main.js`; WASM and fonts sit in `assets/`                |
+| The app runs the plugin and installs nothing                                          | Bun: one executable. Node: `main.js` plus `node_modules/` with the native packages   |
 | The page is loaded from `file://`, where module scripts are blocked                   | The page is bundled as a classic script; `type="module"` in the html fails the build |
-| A bundler fixes `__dirname` at build time                                             | `runPlugin` finds `assets/` next to `process.argv[1]`                                |
+| A bundler fixes `__dirname` at build time                                             | `runPlugin` finds `assets/` next to `process.argv[1]`, or the Bun executable         |
 | A parent `package.json` with `"type": "module"` would make Node read `main.js` as ESM | The plugin folder gets its own `{ "type": "commonjs" }`                              |
 | `onKeyEvent` reports keys as numbers                                                  | Mapped to `KEY1`–`KEY3`                                                              |
 
@@ -143,8 +166,10 @@ animations. Fonts: Geist and Geist Mono by default (`DEFAULT_FONTS`, OFL); pass
 
 ```sh
 bun run build       # dist/: ESM + .d.ts
-bun test
+bun test            # Bun and fallback pipelines, and plugin builds (downloads natives once)
+bun run test:node   # the sharp pipeline, on Node
 bun run typecheck
+bun run bench       # frame cost on Bun; bench:node on Node
 bun run pack        # slashvibe-react.tgz
 ```
 
@@ -152,3 +177,8 @@ bun run pack        # slashvibe-react.tgz
 `paths`; it is never bundled here.
 
 The name says what it works with; it is not an official SlashVibe package.
+
+## Official SlashVibe repositories
+
+- 🖥️ Mac app: [SlashVibeTeam/SlashVibe_APP](https://github.com/SlashVibeTeam/SlashVibe_APP)
+- 📟 Screen firmware SDK (ESP32-P4): [SlashVibeTeam/SlashVibe_Screen](https://github.com/SlashVibeTeam/SlashVibe_Screen)

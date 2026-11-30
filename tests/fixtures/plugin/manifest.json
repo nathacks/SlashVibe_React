@@ -1,0 +1,7 @@
+{
+  "id": "dev.slashvibe-react.fixture",
+  "displayName": "Fixture",
+  "entry": "main.js",
+  "version": "0.0.0",
+  "engine": { "type": "node", "version": "22.4" }
+}

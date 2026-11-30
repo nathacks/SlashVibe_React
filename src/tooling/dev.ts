@@ -6,47 +6,87 @@ import { KeyRouter } from '../core/keys';
 import { SlashVibeProvider } from '../react';
 import { initRaster, rasterize } from '../render/raster';
 import { createRoot, type HostNode, toElement } from '../render/reconciler';
+import { createWasmBackend } from '../render/wasm-backend';
+import { loadBackend } from '../runtime/native-backend';
 import { DEFAULT_FONTS, type FontSpec, wasmPaths } from './assets';
 
-export async function initRasterForDev(fonts: FontSpec[] = DEFAULT_FONTS): Promise<void> {
+export type Pipeline = 'native' | 'wasm';
+
+export async function initRasterForDev(
+  fonts: FontSpec[] = DEFAULT_FONTS,
+  pipeline: Pipeline = 'native',
+): Promise<string> {
   const wasm = wasmPaths();
+  const resvgWasm = fs.readFileSync(wasm.resvg);
+
+  const backend =
+    pipeline === 'wasm'
+      ? await createWasmBackend(resvgWasm)
+      : await loadBackend(resvgWasm, (reason) => console.warn(`slashvibe-react: using the WASM pipeline (${reason})`));
+
   await initRaster({
     layoutWasm: fs.readFileSync(wasm.layout),
-    resvgWasm: fs.readFileSync(wasm.resvg),
-    fonts: fonts.map((f) => ({ name: f.name, weight: f.weight, style: f.style, data: fs.readFileSync(f.path) })),
+    backend,
+    fonts: fonts.map((font) => ({
+      name: font.name,
+      weight: font.weight,
+      style: font.style,
+      data: fs.readFileSync(font.path),
+    })),
   });
+
+  return backend.name;
 }
 
 export function createHeadlessHost(
   config: Record<string, unknown> = {},
   overrides: Partial<SlashVibeHost> = {},
 ): SlashVibeHost {
+  const noop = () => {};
+  const subscribeNoop = () => noop;
+
   return {
     keys: new KeyRouter(),
-    config: { get: (k) => config[k], onChange: () => () => {} },
-    log: () => {},
-    setBadge: () => {},
-    page: { post: () => {}, onMessage: () => () => {} },
-    playSpeaker: () => {},
-    listen: () => () => {},
+    config: {
+      get: (key) => config[key],
+      onChange: subscribeNoop,
+    },
+    log: noop,
+    setBadge: noop,
+    page: {
+      post: noop,
+      onMessage: subscribeNoop,
+    },
+    playSpeaker: noop,
+    listen: subscribeNoop,
     ...overrides,
   };
 }
 
 export function renderHeadless(element: ReactElement, host: SlashVibeHost = createHeadlessHost()) {
-  let latest: HostNode[] = [];
+  let latestTree: HostNode[] = [];
+
   const root = createRoot((children) => {
-    latest = children;
+    latestTree = children;
   });
+
   root.render(createElement(SlashVibeProvider, { host, children: element }));
+
   return {
     host,
-    text: () => JSON.stringify(latest),
+
+    text: () => JSON.stringify(latestTree),
+
     jpeg: (options: { rotated?: boolean; quality?: number } = {}) => {
-      const tree = toElement(latest);
-      if (!tree) throw new Error('slashvibe-react: the screen must render one root element');
-      return rasterize(tree, { rotated: false, ...options });
+      const screen = toElement(latestTree);
+
+      if (!screen) {
+        throw new Error('slashvibe-react: the screen must render one root element');
+      }
+
+      return rasterize(screen, { rotated: false, ...options });
     },
+
     unmount: () => root.unmount(),
   };
 }

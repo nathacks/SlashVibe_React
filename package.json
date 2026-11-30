@@ -33,6 +33,9 @@
   "scripts": {
     "build": "bun scripts/build-lib.ts",
     "test": "bun test",
+    "test:node": "bun scripts/run-node.ts tests/node/sharp.check.tsx",
+    "bench": "bun bench/render.tsx",
+    "bench:node": "bun scripts/run-node.ts bench/render.tsx",
     "typecheck": "tsc --noEmit",
     "check": "biome check .",
     "pack": "bun run build && bun pm pack --filename slashvibe-react.tgz",
@@ -54,10 +57,12 @@
   "dependencies": {
     "@fontsource/geist-mono": "^5.3.0",
     "@fontsource/geist-sans": "^5.3.0",
+    "@resvg/resvg-js": "^2.6.2",
     "@resvg/resvg-wasm": "^2.6.2",
     "jpeg-js": "^0.4.4",
     "react-reconciler": "^0.34.0",
-    "satori": "^0.64.2"
+    "satori": "^0.64.2",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
