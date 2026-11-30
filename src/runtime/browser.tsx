@@ -8,6 +8,8 @@ import { LOGICAL_HEIGHT, LOGICAL_WIDTH, MIC_RATE, type SlashVibeHost, SPEAKER_RA
 import { type Key, KeyRouter } from '../core/keys';
 import { SlashVibeProvider } from '../react';
 
+export { DeviceControls, mountControls } from './controls';
+
 const KEYBOARD: Record<string, Key> = {
   Digit1: 'KEY1',
   Digit2: 'KEY2',
@@ -144,6 +146,9 @@ export function mountPreview(element: ReactNode, container: HTMLElement, host: S
   container.style.height = `${LOGICAL_HEIGHT}px`;
   container.style.overflow = 'hidden';
   container.style.position = 'relative';
+  // The device draws on black with Geist; Satori's default text color is black, so screens set their own.
+  container.style.background = '#000';
+  container.style.fontFamily = "'Geist Sans', sans-serif";
 
   createRoot(container).render(<SlashVibeProvider host={host}>{element}</SlashVibeProvider>);
 }

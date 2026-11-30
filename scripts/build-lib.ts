@@ -12,6 +12,8 @@ const entrypoints = [
   source('runtime/browser.tsx'),
   source('tooling/build.ts'),
   source('tooling/dev.ts'),
+  source('tooling/preview.ts'),
+  source('tooling/cli.ts'),
 ];
 
 rmSync(outdir, { recursive: true, force: true });

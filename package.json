@@ -6,6 +6,9 @@
   "publishConfig": {
     "registry": "https://npm.pkg.github.com"
   },
+  "bin": {
+    "slashvibe-react": "./dist/tooling/cli.js"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -23,6 +26,10 @@
       "types": "./dist/tooling/build.d.ts",
       "default": "./dist/tooling/build.js"
     },
+    "./preview": {
+      "types": "./dist/tooling/preview.d.ts",
+      "default": "./dist/tooling/preview.js"
+    },
     "./dev": {
       "types": "./dist/tooling/dev.d.ts",
       "default": "./dist/tooling/dev.js"
@@ -38,6 +45,7 @@
     "test:node": "bun scripts/run-node.ts tests/node/sharp.check.tsx",
     "bench": "bun bench/render.tsx",
     "bench:node": "bun scripts/run-node.ts bench/render.tsx",
+    "preview": "bun run build && bun src/tooling/cli.ts preview examples/Counter.tsx",
     "typecheck": "tsc --noEmit",
     "check": "biome check .",
     "pack": "bun run build && bun pm pack --filename slashvibe-react.tgz",

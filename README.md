@@ -91,7 +91,16 @@ const host = createBrowserHost({ 'my.setting': 3 });
 mountPreview(<Counter />, document.getElementById('device')!, host);
 ```
 
-Keyboard: `1` `2` `3` = KEY1–KEY3 (hold works), arrows = joystick. The speaker
+Or let the package serve it (Bun, hot reload). The entry default-exports your screen component:
+
+```sh
+bunx slashvibe-react preview src/Counter.tsx --port 5173
+```
+
+or `startPreview({ entry, port, config })` from `@nathacks/slashvibe-react/preview`.
+
+Keyboard: `1` `2` `3` = KEY1–KEY3 (hold works), arrows = joystick. The CLI also draws the
+device's buttons under the screen (STOP, ENTER, VOICE, joystick), clickable; `mountControls(container, host)` does it in your own page. The speaker
 plays through Web Audio, `host.listen` uses the browser microphone.
 
 **The build** (`@nathacks/slashvibe-react/build`, Bun):
@@ -144,7 +153,7 @@ await screen.jpeg(); // upright 800×480 JPEG; { rotated: true } for the device 
 | `<Box>`, `<Text>`                                                           | A flex box, and one line of text cut with an ellipsis                                                                                                                                                                                                               |
 | `runPlugin(setup, { fps, assetsDir })`                                      | Runs the tree as a plugin: display session, frames on commit, keep-alive, keys, speaker pacing (20 ms chunks, dropped while hidden)                                                                                                                                 |
 | `buildPlugin(options)`, `ALL_TARGETS`                                       | Builds one plugin per target: a Bun executable or `main.js` with its native packages, the page (classic script), the WASM modules and fonts in `assets/`, the manifest, and the zip                                                                                 |
-| `createBrowserHost`, `mountPreview`                                         | The preview                                                                                                                                                                                                                                                         |
+| `createBrowserHost`, `mountPreview`, `mountControls`, `startPreview`        | The preview                                                                                                                                                                                                                                                         |
 | `createHeadlessHost`, `renderHeadless`, `initRasterForDev`, `DEFAULT_FONTS` | Tests and snapshots                                                                                                                                                                                                                                                 |
 
 ## What Satori draws
