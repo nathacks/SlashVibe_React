@@ -1,0 +1,74 @@
+{
+  "name": "slashvibe-react",
+  "version": "0.1.0",
+  "description": "Write SlashVibe device screens in React: hooks for keys and settings, a renderer that turns React into device frames, a browser preview, and a build that outputs an importable plugin.",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./node": {
+      "types": "./dist/runtime/node.d.ts",
+      "default": "./dist/runtime/node.js"
+    },
+    "./browser": {
+      "types": "./dist/runtime/browser.d.ts",
+      "default": "./dist/runtime/browser.js"
+    },
+    "./build": {
+      "types": "./dist/tooling/build.d.ts",
+      "default": "./dist/tooling/build.js"
+    },
+    "./dev": {
+      "types": "./dist/tooling/dev.d.ts",
+      "default": "./dist/tooling/dev.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "bun scripts/build-lib.ts",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "check": "biome check .",
+    "pack": "bun run build && bun pm pack --filename slashvibe-react.tgz",
+    "prepare": "husky"
+  },
+  "peerDependencies": {
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
+    "slashvibe": "*"
+  },
+  "peerDependenciesMeta": {
+    "react-dom": {
+      "optional": true
+    },
+    "slashvibe": {
+      "optional": true
+    }
+  },
+  "dependencies": {
+    "@fontsource/geist-mono": "^5.3.0",
+    "@fontsource/geist-sans": "^5.3.0",
+    "@resvg/resvg-wasm": "^2.6.2",
+    "jpeg-js": "^0.4.4",
+    "react-reconciler": "^0.34.0",
+    "satori": "^0.64.2"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.9",
+    "@types/bun": "^1.4.5",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/react-reconciler": "^0.34.1",
+    "husky": "^9.1.7",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.0.2"
+  }
+}
