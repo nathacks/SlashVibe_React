@@ -25,28 +25,31 @@ Docker Guard screens, against ~80 ms on the fallback.
 
 ## Install
 
-Not published. Build the tarball here, then depend on it:
+Published on GitHub Packages as `@nathacks/slashvibe-react`. Point the scope
+at the registry in your plugin's `.npmrc` (with a token that has
+`read:packages`), then add it:
 
 ```sh
-# in this repository
-bun install
-bun run pack                      # → slashvibe-react.tgz (dist/ only, like a published package)
+# .npmrc
+@nathacks:registry=https://npm.pkg.github.com
+//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}
+```
 
-# in your plugin
-bun add react react-dom slashvibe@file:../SlashVibe_APP/sdk/node slashvibe-react@file:../SlashVibe_React/slashvibe-react.tgz
+```sh
+bun add react react-dom @nathacks/slashvibe-react
 ```
 
 `slashvibe` (the official client library from the SlashVibe_APP SDK) and
 `react` are peer dependencies: your plugin brings them, so there is one copy of
-each. After changing this package, run `bun run pack` again and re-add the
-tarball in the plugin.
+each. `slashvibe` is not published: install it from your own SlashVibe_APP
+checkout.
 
 ## Use it
 
-**A screen** (`slashvibe-react`):
+**A screen** (`@nathacks/slashvibe-react`):
 
 ```tsx
-import { Box, Text, useKeys, useConfig, useBadge } from 'slashvibe-react';
+import { Box, Text, useKeys, useConfig, useBadge } from '@nathacks/slashvibe-react';
 
 export function Counter() {
   const [n, setN] = useState(0);
@@ -73,17 +76,17 @@ export function Counter() {
 }
 ```
 
-**The plugin entry** (`slashvibe-react/node`):
+**The plugin entry** (`@nathacks/slashvibe-react/node`):
 
 ```tsx
-import { runPlugin } from 'slashvibe-react/node';
+import { runPlugin } from '@nathacks/slashvibe-react/node';
 runPlugin((host) => ({ element: <Counter />, stop: () => {} }), { fps: 15 });
 ```
 
-**The browser preview** (`slashvibe-react/browser`), with Vite:
+**The browser preview** (`@nathacks/slashvibe-react/browser`), with Vite:
 
 ```tsx
-import { createBrowserHost, mountPreview } from 'slashvibe-react/browser';
+import { createBrowserHost, mountPreview } from '@nathacks/slashvibe-react/browser';
 const host = createBrowserHost({ 'my.setting': 3 });
 mountPreview(<Counter />, document.getElementById('device')!, host);
 ```
@@ -91,10 +94,10 @@ mountPreview(<Counter />, document.getElementById('device')!, host);
 Keyboard: `1` `2` `3` = KEY1–KEY3 (hold works), arrows = joystick. The speaker
 plays through Web Audio, `host.listen` uses the browser microphone.
 
-**The build** (`slashvibe-react/build`, Bun):
+**The build** (`@nathacks/slashvibe-react/build`, Bun):
 
 ```ts
-import { buildPlugin } from 'slashvibe-react/build';
+import { buildPlugin } from '@nathacks/slashvibe-react/build';
 await buildPlugin({
   name: 'my-plugin',
   entry: 'src/plugin.tsx',
@@ -117,10 +120,10 @@ executable with no `engine` field, since SlashVibe only knows `node` and
 `python`. The manifest has no platform field: each user must import the zip
 for their own platform.
 
-**Tests and snapshots** (`slashvibe-react/dev`):
+**Tests and snapshots** (`@nathacks/slashvibe-react/dev`):
 
 ```tsx
-import { createHeadlessHost, initRasterForDev, renderHeadless } from 'slashvibe-react/dev';
+import { createHeadlessHost, initRasterForDev, renderHeadless } from '@nathacks/slashvibe-react/dev';
 await initRasterForDev(); // the native pipeline; initRasterForDev(DEFAULT_FONTS, 'wasm') for the fallback
 const host = createHeadlessHost();
 const screen = renderHeadless(<Counter />, host);
@@ -173,8 +176,9 @@ bun run bench       # frame cost on Bun; bench:node on Node
 bun run pack        # slashvibe-react.tgz
 ```
 
-`slashvibe` types come from `../SlashVibe_APP/sdk/node` through `tsconfig.json`
-`paths`; it is never bundled here.
+`slashvibe` is never bundled here. Its types are a hand-copied subset in
+`src/slashvibe.d.ts`, because the SDK is not published: re-sync it when the
+SDK API changes.
 
 The name says what it works with; it is not an official SlashVibe package.
 
