@@ -50,6 +50,7 @@ const ARROW_STYLE: CSSProperties = {
   color: '#555',
   fontSize: 18,
   cursor: 'pointer',
+  touchAction: 'none',
 };
 
 const KNOB_TRAVEL = 14;
@@ -228,11 +229,16 @@ function useKnobDrag(keys: KeyRouter) {
     const offsetY = event.clientY - (ring.top + ring.height / 2);
 
     const step = dragStep(offsetX, offsetY, fired.current);
+    const released = fired.current.filter((direction) => !step.fired.includes(direction));
     fired.current = step.fired;
     setDragTilt(step.tilt);
 
+    // A direction stays held while the knob stays at the edge, so hold and repeat work as with the stick.
+    for (const direction of released) {
+      keys.release(direction);
+    }
     for (const direction of step.clicks) {
-      keys.click(direction);
+      keys.press(direction);
     }
   };
 
@@ -249,6 +255,10 @@ function useKnobDrag(keys: KeyRouter) {
   };
 
   const release = () => {
+    for (const direction of fired.current) {
+      keys.release(direction);
+    }
+
     dragging.current = false;
     fired.current = NO_DIRECTIONS;
     setDragTilt(null);
@@ -300,8 +310,15 @@ function Joystick({ keys }: ControlsProps) {
       type="button"
       aria-label={label}
       style={{ ...ARROW_STYLE, ...position }}
-      onClick={() => {
-        keys.click(keyName);
+      onPointerDown={(event) => {
+        event.currentTarget.setPointerCapture(event.pointerId);
+        keys.press(keyName);
+      }}
+      onPointerUp={() => {
+        keys.release(keyName);
+      }}
+      onPointerCancel={() => {
+        keys.release(keyName);
       }}
     >
       {symbol}

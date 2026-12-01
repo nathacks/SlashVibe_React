@@ -20,7 +20,7 @@ export interface RunOptions {
 const DEFAULT_FPS = 15;
 const KEEPALIVE_MS = 1000;
 const SPEAKER_CHUNK_MS = 20;
-const ARROWS = ['UP', 'DOWN', 'LEFT', 'RIGHT'];
+const DIRECTIONS: Record<string, Key> = { up: 'UP', down: 'DOWN', left: 'LEFT', right: 'RIGHT' };
 
 export function runPlugin(setup: (host: SlashVibeHost) => PluginApp, options: RunOptions = {}): void {
   const fps = options.fps ?? DEFAULT_FPS;
@@ -183,15 +183,27 @@ export function runPlugin(setup: (host: SlashVibeHost) => PluginApp, options: Ru
       }
     });
 
-    sv.device.onKey((click) => {
-      if (ARROWS.includes(click.key)) {
-        keys.click(click.key as Key);
-      }
-    });
+    // The raw joystick, not its clicks: a held direction is a held key, so hold and repeat work like KEY1-3.
+    let heldArrow: Key | null = null;
 
     sv.device.onJoystick((event) => {
       if (event.reset) {
+        heldArrow = null;
         keys.reset();
+        return;
+      }
+
+      const arrow = DIRECTIONS[event.direction ?? ''] ?? null;
+      if (arrow === heldArrow) {
+        return;
+      }
+
+      if (heldArrow) {
+        keys.release(heldArrow);
+      }
+      heldArrow = arrow;
+      if (arrow) {
+        keys.press(arrow);
       }
     });
   }

@@ -8,6 +8,7 @@ export type Binding =
       holdMs?: number;
       onDown?: () => void;
       onUp?: () => void;
+      repeat?: boolean;
     };
 
 export type KeyMap = Partial<Record<Key, Binding>>;
@@ -20,11 +21,15 @@ interface Layer {
 
 interface PressedKey {
   binding: Binding;
+  layerId: number;
   holdTimer?: ReturnType<typeof setTimeout>;
   holdFired: boolean;
 }
 
 const DEFAULT_HOLD_MS = 1000;
+const REPEAT_DELAY_MS = 400;
+const REPEAT_EVERY_MS = 100;
+const ARROWS: Key[] = ['UP', 'DOWN', 'LEFT', 'RIGHT'];
 
 export class KeyRouter {
   private layers: Layer[] = [];
@@ -55,20 +60,31 @@ export class KeyRouter {
   press(key: Key): void {
     this.cancel(key);
 
-    const binding = this.findBinding(key);
-    if (!binding) {
+    const found = this.findLayer(key);
+    if (!found) {
       return;
     }
 
     // Keep the binding found now: release() calls this one even if the layers change before it.
-    const pressed: PressedKey = { binding, holdFired: false };
+    const binding = found.map[key]!;
+    const pressed: PressedKey = { binding, layerId: found.id, holdFired: false };
     this.pressed.set(key, pressed);
 
     if (typeof binding === 'function') {
+      // The joystick moves on the push, like a click; a key waits for its release.
+      if (ARROWS.includes(key)) {
+        pressed.holdFired = true;
+        binding();
+      }
       return;
     }
 
     binding.onDown?.();
+
+    if (binding.repeat) {
+      this.startRepeat(key, pressed, binding);
+      return;
+    }
 
     if (binding.onHold) {
       const holdMs = binding.holdMs ?? DEFAULT_HOLD_MS;
@@ -92,7 +108,9 @@ export class KeyRouter {
     const { binding } = pressed;
 
     if (typeof binding === 'function') {
-      binding();
+      if (!pressed.holdFired) {
+        binding();
+      }
       return;
     }
 
@@ -125,12 +143,15 @@ export class KeyRouter {
   }
 
   private findBinding(key: Key): Binding | null {
+    return this.findLayer(key)?.map[key] ?? null;
+  }
+
+  private findLayer(key: Key): Layer | null {
     for (let i = this.layers.length - 1; i >= 0; i -= 1) {
       const layer = this.layers[i];
-      const binding = layer.map[key];
 
-      if (binding) {
-        return binding;
+      if (layer.map[key]) {
+        return layer;
       }
 
       if (layer.modal) {
@@ -139,6 +160,27 @@ export class KeyRouter {
     }
 
     return null;
+  }
+
+  private startRepeat(key: Key, pressed: PressedKey, binding: Exclude<Binding, () => void>): void {
+    // Fires on the push, then again while held, like a key repeat; the release adds nothing.
+    pressed.holdFired = true;
+    binding.onPress?.();
+
+    const tick = (delayMs: number) => {
+      pressed.holdTimer = setTimeout(() => {
+        // The latest handlers of the same layer: a screen re-renders between repeats and its closures change.
+        const current = this.layers.find((layer) => layer.id === pressed.layerId)?.map[key];
+        if (!current || typeof current === 'function' || !current.repeat) {
+          return;
+        }
+
+        current.onPress?.();
+        tick(REPEAT_EVERY_MS);
+      }, delayMs);
+    };
+
+    tick(REPEAT_DELAY_MS);
   }
 
   private cancel(key: Key): void {
