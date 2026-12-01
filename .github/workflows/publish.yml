@@ -1,4 +1,6 @@
 name: Publish
+# The list of runs shows the release commit, "[Release] Update version to X.Y.Z", instead of the workflow name.
+run-name: ${{ github.event.head_commit.message || github.ref_name }}
 
 on:
   push:
