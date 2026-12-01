@@ -113,9 +113,10 @@ export function mountControls(container: HTMLElement, host: SlashVibeHost) {
 export function DeviceControls({ keys }: ControlsProps) {
   return (
     <div style={PANEL_STYLE}>
-      <KeyButton keys={keys} keyName="KEY1" label="STOP" icon={STOP_ICON} />
+      {/* The device numbers its keys from the right: STOP is KEY3, VOICE is KEY1. */}
+      <KeyButton keys={keys} keyName="KEY3" label="STOP" icon={STOP_ICON} />
       <KeyButton keys={keys} keyName="KEY2" label="ENTER" icon={ENTER_ICON} />
-      <KeyButton keys={keys} keyName="KEY3" label="VOICE" icon={VOICE_ICON} />
+      <KeyButton keys={keys} keyName="KEY1" label="VOICE" icon={VOICE_ICON} />
       <Joystick keys={keys} />
     </div>
   );
