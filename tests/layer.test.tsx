@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
 import jpeg from 'jpeg-js';
 import { useState } from 'react';
-import { Box, KEY_GLYPHS, KeyRouter, Text, useKeys, usePressedKeys, useTween } from '../src';
+import { Box, KEY_GLYPHS, KeyRouter, Text, useKeys, usePressedKeys, useTween, useWindowedList, windowed } from '../src';
 import { createHeadlessHost, DEFAULT_FONTS, initRasterForDev, renderHeadless } from '../src/tooling/dev';
 
 const JPEG_START = 0xffd8;
@@ -262,5 +262,46 @@ describe('device hooks', () => {
 
   test('every key under the screen has its glyph', () => {
     expect(Object.keys(KEY_GLYPHS).sort()).toEqual(['enter', 'stop', 'voice']);
+  });
+});
+
+describe('windowed lists', () => {
+  const rows = Array.from({ length: 10 }, (_, index) => ({ key: String(index) }));
+
+  test('windowed keeps the selection visible', () => {
+    expect(windowed(rows, '7', 5)).toEqual({ rows: rows.slice(3, 8), selected: 4, start: 3 });
+    expect(windowed(rows, '1', 5).selected).toBe(1);
+    expect(windowed(rows.slice(0, 3), 'x', 5).selected).toBe(0);
+  });
+
+  test('windowed scrolls back only once the selection leaves the window', () => {
+    expect(windowed(rows, '6', 5, 3).start).toBe(3);
+    expect(windowed(rows, '3', 5, 3).start).toBe(3);
+    expect(windowed(rows, '2', 5, 3).start).toBe(2);
+    expect(windowed(rows, '8', 5, 3).start).toBe(4);
+  });
+
+  test('useWindowedList moves the selection, scrolls the window and stops at the last row', async () => {
+    let list: ReturnType<typeof useWindowedList<{ key: string }>> | null = null;
+
+    function Probe({ items }: { items: { key: string }[] }) {
+      list = useWindowedList(items, 5);
+
+      return <Box style={{ width: 800, height: 480 }}>{String(list.index)}</Box>;
+    }
+
+    const host = createHeadlessHost();
+    const screen = renderHeadless(<Probe items={rows} />, host);
+    await sleep(10);
+
+    list!.select(7);
+    await waitFor(() => list?.index === 7);
+    expect(list!.start).toBe(3);
+
+    list!.select(99);
+    await waitFor(() => list?.index === 9);
+    expect(list!.index).toBe(9);
+
+    screen.unmount();
   });
 });

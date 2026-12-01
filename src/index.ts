@@ -5,6 +5,7 @@ export {
   Box,
   ease,
   type KeyPress,
+  type ListWindow,
   SlashVibeProvider,
   Text,
   useBadge,
@@ -14,4 +15,6 @@ export {
   useKeys,
   usePressedKeys,
   useTween,
+  useWindowedList,
+  windowed,
 } from './react';

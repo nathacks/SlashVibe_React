@@ -347,6 +347,29 @@ const pressed = usePressedKeys({
 - `KEY_GLYPHS.stop`, `.enter` and `.voice` are the symbols printed on the
   keys, as SVG paths in a 32 × 32 box, to draw a key bar that matches them.
 
+### Lists: `useWindowedList(rows, visible)`
+
+The screen shows a few rows at a time. `useWindowedList` keeps the selection
+(by each row's `key`, so it follows its row when the data refreshes) and the
+window of rows to draw: the window stays put while the selection moves inside
+it, and scrolls only once the selection leaves it.
+
+```tsx
+const list = useWindowedList(containers, 5);
+
+useKeys({
+  UP: { onPress: () => list.select(-1), repeat: true },
+  DOWN: { onPress: () => list.select(1), repeat: true },
+  KEY2: () => open(containers[list.index]),
+});
+
+// list.rows: the rows to draw; list.selected: the selected one among them.
+```
+
+When the selection lives elsewhere (in your own state, to survive a change of
+screen), call `windowed(rows, selectedKey, visible, previousStart)` and keep
+the returned `start` for the next call.
+
 ### Keyboard events (the `dom` renderer)
 
 With the `dom` renderer the keys also reach the focused DOM element as keyboard
