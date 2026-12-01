@@ -5,8 +5,9 @@ import { type Key, KeyRouter } from '../core/keys';
 
 const WINDOW_KEY = Symbol.for('slashvibe-react.window');
 
+// KEY3 is STOP (the leftmost key) and KEY2 is ENTER; VOICE (KEY1) has no keyboard equivalent.
 const DOM_KEYS: Partial<Record<Key, string>> = {
-  KEY1: 'Escape',
+  KEY3: 'Escape',
   KEY2: 'Enter',
   UP: 'ArrowUp',
   DOWN: 'ArrowDown',
@@ -32,6 +33,9 @@ export function installDom(): Window {
   globals[WINDOW_KEY] = window;
 
   exposeOnGlobal(window, globals);
+
+  // motion hands opacity and colors to element.animate() when it exists: happy-dom's version rejects on cancel and kills the process.
+  delete (window.Element.prototype as unknown as Globals).animate;
 
   return window;
 }

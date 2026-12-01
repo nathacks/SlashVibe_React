@@ -12,8 +12,8 @@ React (any react-dom library) → react-dom → happy-dom (DOM + CSS cascade) �
 The plugin renders with the real react-dom into happy-dom, so libraries written
 for the browser run unchanged: stylesheets and classes resolve through the CSS
 cascade, animation libraries such as motion write their styles into the DOM, and
-the device keys arrive as keyboard events on the focused element (KEY1 = Escape,
-KEY2 = Enter, joystick = arrows). Each frame translates the DOM into the flexbox
+the device keys arrive as keyboard events on the focused element (STOP `KEY3` =
+Escape, ENTER `KEY2` = Enter, joystick = arrows; VOICE `KEY1` sends none). Each frame translates the DOM into the flexbox
 subset Satori draws: block flow becomes a column, inline flow a wrapping row.
 
 Frames are drawn only when the DOM changes, at most at the fps tier, plus a 1 s

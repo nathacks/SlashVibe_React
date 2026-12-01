@@ -180,12 +180,31 @@ function translateSvg(element: Element): ReactNode {
     }
   }
 
-  const attributes = readAttributes(
+  const attributes: Record<string, unknown> = readAttributes(
     element,
     Array.from(element.attributes, (attribute) => attribute.name),
   );
 
+  // The DOM keeps an inline style as text; Satori only reads a style object.
+  if (typeof attributes.style === 'string') {
+    attributes.style = parseInlineStyle(attributes.style);
+  }
+
   return createElement(element.localName, attributes, ...children);
+}
+
+function parseInlineStyle(text: string): Style {
+  const style: Style = {};
+
+  for (const declaration of text.split(';')) {
+    const colon = declaration.indexOf(':');
+
+    if (colon > 0) {
+      style[camelCase(declaration.slice(0, colon).trim())] = declaration.slice(colon + 1).trim();
+    }
+  }
+
+  return style;
 }
 
 function readAttributes(element: Element, names: string[]): Record<string, string> {

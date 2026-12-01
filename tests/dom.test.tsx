@@ -83,6 +83,30 @@ describe('DOM runtime', () => {
     screen.unmount();
   });
 
+  test('a motion opacity animation is drawn, and cancelling it does not throw', async () => {
+    const fade = (
+      <div style={SCREEN}>
+        <motion.div
+          style={{ width: 100, height: 100, background: '#ff0000' }}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.2, ease: 'linear' }}
+        />
+      </div>
+    );
+    const finished = renderHeadless(fade);
+    await sleep(400);
+
+    expect(isRed(await pixelAt(finished, 50, 50))).toBe(true);
+
+    finished.unmount();
+
+    const cancelled = renderHeadless(fade);
+    await sleep(20);
+    cancelled.unmount();
+    await sleep(50);
+  });
+
   test('inline svg is drawn', async () => {
     const screen = renderHeadless(
       <div style={SCREEN}>
@@ -96,6 +120,23 @@ describe('DOM runtime', () => {
 
     expect(isRed(await pixelAt(screen, 100, 100))).toBe(true);
     expect(isRed(await pixelAt(screen, 5, 5))).toBe(false);
+
+    screen.unmount();
+  });
+
+  test('an svg positioned by its style lands where the style says', async () => {
+    const screen = renderHeadless(
+      <div style={{ ...SCREEN, display: 'flex', position: 'relative' }}>
+        <svg width="100" height="100" viewBox="0 0 100 100" style={{ position: 'absolute', left: 400, top: 200 }}>
+          <title>square</title>
+          <rect width="100" height="100" fill="#ff0000" />
+        </svg>
+      </div>,
+    );
+    await sleep(10);
+
+    expect(isRed(await pixelAt(screen, 450, 250))).toBe(true);
+    expect(isRed(await pixelAt(screen, 50, 50))).toBe(false);
 
     screen.unmount();
   });
@@ -128,10 +169,12 @@ describe('DOM runtime', () => {
     host.keys.click('DOWN');
     host.keys.press('KEY2');
     host.keys.release('KEY2');
+    host.keys.click('KEY3');
+    host.keys.click('KEY1');
     await sleep(10);
 
-    expect(received).toEqual(['ArrowDown', 'Enter']);
-    expect(screen.text()).toContain('Enter');
+    expect(received).toEqual(['ArrowDown', 'Enter', 'Escape']);
+    expect(screen.text()).toContain('Escape');
 
     screen.unmount();
   });
