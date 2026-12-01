@@ -295,21 +295,25 @@ useKeys({
     onDown: () => startRecording(), // pressed
     onUp: () => stopRecording(), // released
   },
-  LEFT: () => back(),
-  UP: () => move(-1),
-  DOWN: () => move(1),
+  LEFT: () => back(), // a function on the joystick: called on the push
+  UP: { onPress: () => move(-1), repeat: true }, // again and again while held
+  DOWN: { onPress: () => move(1), repeat: true },
 });
 ```
 
-| Binding                | When it fires                                                     |
-| ---------------------- | ----------------------------------------------------------------- |
-| a function             | On release (or on a joystick click)                               |
-| `onDown` / `onUp`      | On press / on release                                             |
-| `onPress`              | On release, unless `onHold` already fired; on a joystick click    |
-| `onHold` with `holdMs` | Once, when the key is still held after `holdMs` (default 1000 ms) |
+| Binding                 | When it fires                                                                      |
+| ----------------------- | ---------------------------------------------------------------------------------- |
+| a function              | On release for `KEY1`–`KEY3`; on the push for the joystick                         |
+| `onDown` / `onUp`       | On press / on release                                                              |
+| `onPress`               | On release, unless `onHold` already fired                                          |
+| `onHold` with `holdMs`  | Once, when the key is still held after `holdMs` (default 1000 ms)                  |
+| `onPress` with `repeat` | On the push, then every 100 ms after 400 ms held, until release (`onHold` ignored) |
 
-- **The joystick sends clicks.** `UP`, `DOWN`, `LEFT`, `RIGHT` call a function
-  binding or `onPress`; `onDown`, `onUp` and `onHold` never fire for them.
+- **The joystick is held like a key.** A direction is pressed when the stick
+  leaves the center and released when it comes back, so `onDown`, `onUp`,
+  `onHold` and `repeat` work on `UP`, `DOWN`, `LEFT`, `RIGHT` too.
+- **A repeat calls the latest handlers** of the layer that took the press, so a
+  closure over state that changed between two repeats is not stale.
 - **The newest mounted `useKeys` wins.** Each call registers a layer; a key
   goes to the most recent layer that binds it.
 - **`{ modal: true }` stops keys from falling through.** A dialog that binds
@@ -557,12 +561,12 @@ mountControls(document.getElementById('controls')!, host); // optional: STOP, EN
 
 ### Controls in the preview
 
-| Device         | Keyboard         | On screen                      |
-| -------------- | ---------------- | ------------------------------ |
-| STOP (`KEY3`)  | `3` (hold works) | STOP button                    |
-| ENTER (`KEY2`) | `2`              | ENTER button                   |
-| VOICE (`KEY1`) | `1` (hold works) | VOICE button                   |
-| joystick       | arrow keys       | drag the knob, or click arrows |
+| Device         | Keyboard                | On screen                                   |
+| -------------- | ----------------------- | ------------------------------------------- |
+| STOP (`KEY3`)  | `3` (hold works)        | STOP button                                 |
+| ENTER (`KEY2`) | `2`                     | ENTER button                                |
+| VOICE (`KEY1`) | `1` (hold works)        | VOICE button                                |
+| joystick       | arrow keys (hold works) | drag the knob, or press arrows (hold works) |
 
 The speaker plays through Web Audio and `host.listen` uses the browser
 microphone. `host.log` writes to the console and `useBadge` to the tab title.
@@ -727,7 +731,7 @@ your source folder once bundled.
 | Text in the wrong font                                    | The font is not registered (`fonts`), the name differs, or it is a `.woff2`                         |
 | Text is black or invisible                                | Satori's default color is black: set `color` on the root                                            |
 | A key does nothing                                        | Check the number: STOP is `KEY3`, VOICE is `KEY1`; a newer `useKeys` (or a modal) may take the key  |
-| `onDown` or `onHold` never fires for the joystick         | The joystick only sends clicks: use a function or `onPress`                                         |
+| Holding the joystick moves only once                      | A function or `onPress` fires once per push: add `repeat: true`                                     |
 | Animations stutter                                        | A frame takes more than ~33 ms: see [section 9](#9-animation-and-frame-budget)                      |
 | `native pipeline unavailable … using the slower WASM one` | The native packages did not load for this platform: build for the user's target                     |
 | `frame dropped: … over the … limit`                       | The JPEG is over the app's size cap: simplify the screen (large gradients and noise compress badly) |
