@@ -1,0 +1,813 @@
+# slashvibe-react guide
+
+How to write, preview, test, build and ship a SlashVibe device plugin with
+`@nathacks/slashvibe-react`. The [README](../README.md) is the short version;
+this guide covers every part of the package.
+
+- [1. How it works](#1-how-it-works)
+- [2. Quick start](#2-quick-start)
+- [3. The device](#3-the-device)
+- [4. Writing screens](#4-writing-screens)
+- [5. Keys and joystick](#5-keys-and-joystick)
+- [6. Host services](#6-host-services)
+- [7. The plugin entry: `runPlugin`](#7-the-plugin-entry-runplugin)
+- [8. Renderers: `dom` and `reconciler`](#8-renderers-dom-and-reconciler)
+- [9. Animation and frame budget](#9-animation-and-frame-budget)
+- [10. Browser preview](#10-browser-preview)
+- [11. Tests and snapshots](#11-tests-and-snapshots)
+- [12. Building the plugin](#12-building-the-plugin)
+- [13. Installing in SlashVibe](#13-installing-in-slashvibe)
+- [14. Troubleshooting](#14-troubleshooting)
+- [15. API reference](#15-api-reference)
+
+## 1. How it works
+
+The SlashVibe device has no browser. A plugin is a process the SlashVibe app
+starts on the Mac; it sends the device JPEG frames and receives its key presses.
+This package lets you write that screen in React:
+
+```
+your React tree
+  → react-dom into happy-dom (the default `dom` renderer)
+  → the DOM, translated into the flexbox subset Satori draws
+  → Satori (layout + SVG) → resvg (pixels) → rotate + JPEG
+  → the SlashVibe app → the device
+```
+
+- A frame is drawn only when the screen changes, at most at the frame rate you
+  ask for, plus a keep-alive every second. A change that moves no pixel sends
+  nothing.
+- Every frame is redrawn whole. Its cost decides how smooth animations are
+  (see [section 9](#9-animation-and-frame-budget)).
+- The same React tree runs in three places: the plugin, the browser preview,
+  and the headless renderer for tests and snapshots.
+- The user installs nothing: the build produces a self-contained plugin.
+
+The package has one entry point per place:
+
+| Import                              | Use it in                                       |
+| ----------------------------------- | ----------------------------------------------- |
+| `@nathacks/slashvibe-react`         | Screens: `Box`, `Text`, `useKeys`, `useConfig`… |
+| `@nathacks/slashvibe-react/node`    | The plugin entry: `runPlugin`                   |
+| `@nathacks/slashvibe-react/browser` | A browser preview page                          |
+| `@nathacks/slashvibe-react/preview` | Starting the preview server from a script       |
+| `@nathacks/slashvibe-react/dev`     | Tests and snapshots                             |
+| `@nathacks/slashvibe-react/build`   | The build script                                |
+
+## 2. Quick start
+
+### Install
+
+The package is on GitHub Packages. Point the scope at the registry with a token
+that has `read:packages`:
+
+```sh
+# .npmrc
+@nathacks:registry=https://npm.pkg.github.com
+//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}
+```
+
+```sh
+bun add react react-dom @nathacks/slashvibe-react
+# or
+npm install react react-dom @nathacks/slashvibe-react
+```
+
+Install [Bun](https://bun.sh) even if your project uses npm: the build, the
+preview server and the `slashvibe-react` CLI run on Bun. `slashvibe`, the
+client library of the SlashVibe_APP SDK, is a peer dependency that is not
+published: install it from your SlashVibe_APP checkout.
+
+### A minimal plugin
+
+```
+my-plugin/
+  manifest.json
+  scripts/build.ts
+  src/Counter.tsx
+  src/plugin.tsx
+```
+
+`manifest.json`, read by the SlashVibe app. Never change `id` once users have
+installed the plugin: settings and data are kept by `id`.
+
+```json
+{
+  "id": "dev.example.counter",
+  "displayName": "Counter",
+  "entry": "main.js",
+  "version": "0.1.0",
+  "config": [{ "key": "counter.step", "title": "Step", "type": "number", "defaultValue": 1 }]
+}
+```
+
+`src/Counter.tsx`, the screen:
+
+```tsx
+import { useState } from 'react';
+import { Box, Text, useBadge, useConfig, useKeys } from '@nathacks/slashvibe-react';
+
+export default function Counter() {
+  const step = useConfig<number>('counter.step') ?? 1;
+  const [count, setCount] = useState(0);
+
+  useKeys({
+    KEY2: () => setCount((value) => value + step), // ENTER
+    KEY3: { onPress: () => setCount((value) => value - step), onHold: () => setCount(0) }, // STOP; hold resets
+  });
+  useBadge(String(count));
+
+  return (
+    <Box
+      style={{
+        width: 800,
+        height: 480,
+        alignItems: 'center',
+        justifyContent: 'center',
+        background: '#000',
+        color: '#fff',
+        fontFamily: 'Geist',
+      }}
+    >
+      <Text style={{ fontSize: 96, fontWeight: 700 }}>{String(count)}</Text>
+    </Box>
+  );
+}
+```
+
+`src/plugin.tsx`, the entry the app runs:
+
+```tsx
+import { runPlugin } from '@nathacks/slashvibe-react/node';
+import Counter from './Counter';
+
+runPlugin(() => ({ element: <Counter /> }), { fps: 30 });
+```
+
+`scripts/build.ts`:
+
+```ts
+import { buildPlugin } from '@nathacks/slashvibe-react/build';
+
+await buildPlugin({
+  name: 'counter',
+  entry: 'src/plugin.tsx',
+  manifest: 'manifest.json',
+  engine: 'bun',
+  zip: true,
+});
+```
+
+Then:
+
+```sh
+bunx slashvibe-react preview src/Counter.tsx   # see it in the browser, hot reload
+bun scripts/build.ts                            # dist/counter/ and dist/counter.zip
+```
+
+Import `dist/counter.zip` in the SlashVibe app (see [section 13](#13-installing-in-slashvibe)).
+
+## 3. The device
+
+### The canvas
+
+- You draw an **800 × 480** landscape screen (`LOGICAL_WIDTH`, `LOGICAL_HEIGHT`).
+- The device takes 480 × 800 portrait JPEGs: the plugin rotates each frame
+  before encoding. You never deal with the rotation.
+- The root element must be **one** element, usually a `Box` of exactly 800 × 480
+  with a background color. Satori's default text color is black: set `color`.
+
+### The controls
+
+Under the screen, left to right:
+
+| Physical key | Key in your code           | Glyph on the key      | Usual meaning                                  |
+| ------------ | -------------------------- | --------------------- | ---------------------------------------------- |
+| ⇆            | `KEY4`                     | two arrows            | The app's source switch: never reaches plugins |
+| **STOP**     | `KEY3`                     | ⊘ circle with a slash | Stop, cancel, dismiss (hold: stronger action)  |
+| **ENTER**    | `KEY2`                     | ↵ return arrow        | Open, confirm, send                            |
+| **VOICE**    | `KEY1`                     | sound wave            | Hold to talk                                   |
+| joystick     | `UP` `DOWN` `LEFT` `RIGHT` |                       | Select, switch tabs, go back                   |
+
+The numbers run **right to left**: the app numbers the keys 4 · 3 · 2 · 1 from
+the left, and the package passes that number as `KEY<n>`. `KEY1` is VOICE, not
+the leftmost key.
+
+If you draw a key bar at the bottom of the screen, put its slots in the same
+order as the keys (STOP, ENTER, VOICE) and say what each key does on this
+screen. The device is used with these controls only: do not show keyboard
+hints such as "press 1".
+
+## 4. Writing screens
+
+### `Box` and `Text`
+
+- `<Box style>` is a `div` with `display: flex`.
+- `<Text style>` is one line of text: `white-space: nowrap`, and cut with an
+  ellipsis when it is too long (`overflow: hidden`, `text-overflow: ellipsis`).
+  Give it a `maxWidth` or a flex parent that limits it.
+
+Any element works with the default `dom` renderer (`div`, `span`, `img`, `svg`,
+`button`…); `Box` and `Text` are shortcuts. With the `reconciler` renderer use
+`Box`, `Text`, `img` and inline `svg` only.
+
+### What Satori draws
+
+Satori draws a subset of CSS. The [browser preview](#10-browser-preview) uses a
+real browser and can look right while the device does not: check with
+[snapshots](#11-tests-and-snapshots).
+
+| Works                                                                      | Does not work                               |
+| -------------------------------------------------------------------------- | ------------------------------------------- |
+| Flexbox, `position: absolute` / `relative`, `gap`, margins, paddings       | Grid, floats, `display: block` flow as such |
+| Borders, `borderRadius`, colors, `opacity`                                 | CSS animations and transitions              |
+| `linear-gradient` and `radial-gradient` backgrounds, with `backgroundSize` | `filter`, `backdrop-filter`                 |
+| `transform`: translate, scale, rotate                                      | Fonts you did not register                  |
+| `boxShadow` (costly when blurred, see section 9)                           | `.woff2` fonts                              |
+| Inline `<svg>` (with `style` for positioning), `<img>` with a data URL     | Images loaded from a URL or a file path     |
+
+Rules that save time:
+
+- **Every element with more than one child needs `display: flex`.** `Box` sets
+  it. With the `dom` renderer, a block element is translated to a column and an
+  inline one to a wrapping row, but explicit flex is clearer.
+- **Sizes do not include padding by default.** A `Box` with `width: 240` and
+  `padding: '0 20px'` is 280 px wide. Add `boxSizing: 'border-box'` when you
+  set a fixed size and a padding.
+- **Number values are pixels**: `fontSize: 18`, `width: 240`.
+- **One root element** for the whole screen.
+
+### Fonts
+
+Geist (400, 600, 700) and Geist Mono (400) are bundled by default
+(`DEFAULT_FONTS`, OFL). To use others, give the same list to the build and to
+the dev renderer:
+
+```ts
+// scripts/fonts.ts
+import { createRequire } from 'node:module';
+import { DEFAULT_FONTS, type FontSpec } from '@nathacks/slashvibe-react/build';
+
+const require = createRequire(import.meta.url);
+
+function outfit(weight: 400 | 500 | 600): FontSpec {
+  return {
+    name: 'Outfit',
+    weight,
+    path: require.resolve(`@fontsource/outfit/files/outfit-latin-${weight}-normal.woff`),
+  };
+}
+
+export const FONTS: FontSpec[] = [...DEFAULT_FONTS, outfit(400), outfit(500), outfit(600)];
+```
+
+```ts
+await buildPlugin({ ...options, fonts: FONTS });
+await initRasterForDev(FONTS); // tests and snapshots
+```
+
+Fonts are `.ttf`, `.otf` or `.woff`, not `.woff2`. Refer to them by `name` in
+`fontFamily`. In the browser preview, load the same font with CSS (for example
+`import '@fontsource/outfit/400.css'`). When you pass `fonts`, the default fonts'
+license is no longer copied: ship the licenses of your own fonts.
+
+### Images and SVG
+
+- Inline `<svg>` is drawn by resvg: icons, gauges, charts. Give it `width`,
+  `height` and `viewBox`. `style` on the `<svg>` (for example
+  `position: 'absolute'`) works.
+- `<img>` needs a `data:` URL (PNG, JPEG or SVG) and explicit `width` and
+  `height`. There is no network or file access at render time.
+
+## 5. Keys and joystick
+
+### `useKeys(map, options)`
+
+```tsx
+useKeys({
+  KEY2: () => open(), // a function: called on release (a click)
+  KEY3: {
+    onPress: () => stop(), // released before holdMs
+    onHold: () => askRemove(), // still held after holdMs
+    holdMs: 1200, // default 1000
+  },
+  KEY1: {
+    onDown: () => startRecording(), // pressed
+    onUp: () => stopRecording(), // released
+  },
+  LEFT: () => back(),
+  UP: () => move(-1),
+  DOWN: () => move(1),
+});
+```
+
+| Binding                | When it fires                                                     |
+| ---------------------- | ----------------------------------------------------------------- |
+| a function             | On release (or on a joystick click)                               |
+| `onDown` / `onUp`      | On press / on release                                             |
+| `onPress`              | On release, unless `onHold` already fired; on a joystick click    |
+| `onHold` with `holdMs` | Once, when the key is still held after `holdMs` (default 1000 ms) |
+
+- **The joystick sends clicks.** `UP`, `DOWN`, `LEFT`, `RIGHT` call a function
+  binding or `onPress`; `onDown`, `onUp` and `onHold` never fire for them.
+- **The newest mounted `useKeys` wins.** Each call registers a layer; a key
+  goes to the most recent layer that binds it.
+- **`{ modal: true }` stops keys from falling through.** A dialog that binds
+  only `KEY2` and `KEY3` with `modal` also swallows `LEFT`, `KEY1` and the rest,
+  so the screen below does not react.
+- **A release goes to the binding that took the press**, even if the screen
+  changed in between.
+- The handlers can change on every render: the layer always calls the latest
+  ones.
+
+### Keyboard events (the `dom` renderer)
+
+With the `dom` renderer the keys also reach the focused DOM element as keyboard
+events, so components written for the browser react to them:
+
+| Device key     | `KeyboardEvent.key`                               |
+| -------------- | ------------------------------------------------- |
+| STOP (`KEY3`)  | `Escape`                                          |
+| ENTER (`KEY2`) | `Enter`                                           |
+| VOICE (`KEY1`) | none                                              |
+| joystick       | `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight` |
+
+`useKeys` works with both renderers; prefer it for your own screens.
+
+## 6. Host services
+
+`useHost()` returns the host the screen runs in: the real app in a plugin, a
+browser stand-in in the preview, a headless one in tests.
+
+### Settings: `useConfig(key)`
+
+```tsx
+const interval = useConfig<number>('my.interval') ?? 3;
+```
+
+Settings are declared in `manifest.json` under `config`: `key`, `title`,
+`type` (`string`, `secret`, `number`, `boolean`, `choice` with `options`) and
+`defaultValue`. The user edits them in the app; `useConfig` re-renders when one
+changes. Outside React, use `host.config.get(key)` and
+`host.config.onChange(listener)` (it returns an unsubscribe function).
+
+Read a `secret` with `config.get` only when you need it. Never log it, never put
+it on a command line or in a URL: logs land on the plugin's Output tab.
+
+### Logs: `host.log(message, level)`
+
+Levels: `debug`, `info` (default), `warn`, `error`. In the app they appear on
+the plugin's Output tab; in the preview, in the browser console.
+
+### Sidebar badge: `useBadge(text)`
+
+A short text next to the plugin in the app's sidebar (a count, a status);
+`null` removes it. In the preview it shows in the tab title.
+
+### The plugin page: `host.page`
+
+A plugin can have a settings page, an HTML page the app shows on the plugin's
+screen (`page` in the manifest, built by `buildPlugin({ page })`). The page and
+the plugin exchange JSON messages:
+
+```ts
+// in the plugin
+host.page.post({ type: 'state', containers: 3 });
+const stop = host.page.onMessage((message) => {
+  /* from the page */
+});
+```
+
+```ts
+// in the page (a classic script, see section 12)
+window.slashvibe.post({ type: 'refresh' });
+window.slashvibe.onMessage((message) => {
+  /* from the plugin */
+});
+```
+
+### Speaker: `host.playSpeaker(pcm)`
+
+`pcm` is 16-bit little-endian mono PCM at 32 kHz (`SPEAKER_RATE`). The plugin
+sends it to the device in 20 ms chunks and pads the last one with silence.
+Sound plays only while the device shows the plugin: anything queued while it is
+hidden is dropped.
+
+### Microphone: `host.listen(onFrame, onUnavailable)`
+
+```ts
+const stop = host.listen(
+  (pcm) => frames.push(pcm), // 16-bit mono PCM at 16 kHz (MIC_RATE), from the device mic
+  (reason) => host.log(`no microphone: ${reason}`, 'warn'),
+);
+// later
+stop();
+```
+
+The host may reuse the buffer it hands you: copy a frame you keep. In the
+preview, `listen` uses the browser microphone.
+
+## 7. The plugin entry: `runPlugin`
+
+```tsx
+import { runPlugin } from '@nathacks/slashvibe-react/node';
+
+runPlugin(
+  (host) => {
+    const store = new Store(host); // your logic, with the host's config, log, page…
+    store.start();
+
+    return {
+      element: <App store={store} />,
+      stop: () => store.stop(), // timers, sockets, child processes
+    };
+  },
+  { fps: 30 },
+);
+```
+
+| Option      | Default                             | What it does                                                   |
+| ----------- | ----------------------------------- | -------------------------------------------------------------- |
+| `fps`       | `15`                                | The frame rate tier asked to the app: `15`, `30`, `45` or `60` |
+| `assetsDir` | next to the executable or `main.js` | Where the fonts and WASM modules are (set by the build)        |
+
+What happens:
+
+1. **Activate**: the app starts the plugin; `runPlugin` loads fonts and WASM,
+   calls your `setup(host)`, renders `element` and asks the app for the display.
+2. **Frames**: each change of the screen schedules a frame. Changes that arrive
+   faster than the frame rate collapse into one frame. A frame identical to the
+   last one is not sent. The last frame is re-sent every second as a keep-alive.
+3. **Deactivate**: the app stops the plugin; `runPlugin` calls your `stop` and
+   unmounts the tree.
+
+The app kills and restarts a plugin that misses its heartbeat or takes more than
+about 2 s to deactivate: never block the event loop for seconds, never call
+`process.exit()`, and keep `stop` short.
+
+Keep your logic (data, timers, I/O) outside the components, in an object you
+create in `setup` and hand to the tree. The same tree then runs with fake data
+in the preview and in tests.
+
+## 8. Renderers: `dom` and `reconciler`
+
+The renderer is chosen at build time, like the engine:
+
+```ts
+await buildPlugin({ ...options, renderer: 'dom' }); // default
+await buildPlugin({ ...options, renderer: 'reconciler' }); // no DOM
+```
+
+`runPlugin` reads the choice from the build; there is nothing to pass at
+runtime.
+
+|                                           | `dom` (default)                        | `reconciler`                       |
+| ----------------------------------------- | -------------------------------------- | ---------------------------------- |
+| How it renders                            | react-dom into happy-dom, DOM → Satori | A React reconciler → Satori        |
+| Libraries written for react-dom (motion…) | Yes                                    | No                                 |
+| Stylesheets, `<style>`, `className`       | Yes (CSS cascade)                      | No, inline `style` only            |
+| Keyboard events, focus                    | Yes (see section 5)                    | No, `useKeys` only                 |
+| Elements                                  | Any                                    | `Box`, `Text`, `img`, inline `svg` |
+| Cost per frame                            | About 2 ms more (DOM translation)      | Lowest                             |
+
+Choose `reconciler` for a simple screen where every millisecond counts and you
+need no browser library; otherwise keep `dom`.
+
+In tests and snapshots, pass the same choice to `renderHeadless`:
+
+```ts
+renderHeadless(<App />, host, { renderer: 'reconciler' });
+```
+
+## 9. Animation and frame budget
+
+### Animating
+
+The device only shows frames you send. An animation is a series of screen
+changes, each one drawn as a full frame.
+
+- **With the `dom` renderer, use [motion](https://motion.dev)** for opacity,
+  position, scale and colors. motion writes styles straight into the DOM, so an
+  animation costs no React render per frame.
+
+  ```tsx
+  import { motion } from 'motion/react';
+
+  <motion.div
+    style={{ display: 'flex' }}
+    initial={{ opacity: 0, y: 14 }}
+    animate={{ opacity: 1, y: 0 }}
+    transition={{ duration: 0.35, delay: 0.1 }}
+  />;
+  ```
+
+- **For values drawn inside an SVG** (a gauge, an arc), re-render a small
+  component on a timer and keep that component small: a re-render of the whole
+  screen on every frame halves the frame rate.
+- **Make animations finite.** Once nothing moves, no frame is drawn. An endless
+  animation keeps the plugin drawing all the time.
+- Ask for `fps: 30` in `runPlugin` for smooth motion. The app accepts 15, 30, 45
+  or 60; the USB link to the device sustains about 30 to 40 frames a second.
+
+### The budget
+
+At 30 fps a frame has about **33 ms**: translating the DOM, Satori, resvg and
+the JPEG encoding together. Every frame is redrawn whole, so the cost of a
+screen is the cost of everything on it, even what does not move. Measured on an
+M-series Mac:
+
+| On the screen                                | Cost per frame | Cheaper alternative                              |
+| -------------------------------------------- | -------------- | ------------------------------------------------ |
+| `boxShadow` with a large blur                | ~50 ms         | A few stacked translucent shapes, no blur        |
+| A full-screen SVG `<pattern>`                | ~10 ms         | `radial-gradient` with `backgroundSize`          |
+| Each `<Text>` (it clips to add the ellipsis) | ~0.5–1 ms      | A plain `Box` for labels that cannot be too long |
+| A rotated, encoded empty frame               | ~4 ms          |                                                  |
+
+When a screen feels slow, measure it: render it headless, change something, and
+time `screen.jpeg()` (an unchanged screen is served from cache and looks
+falsely fast).
+
+## 10. Browser preview
+
+The preview renders your screen in a real browser, at 800 × 480, with the
+device's buttons under it. It is for fast iteration: the final look comes from
+Satori, so check details with [snapshots](#11-tests-and-snapshots).
+
+### With the CLI (Bun)
+
+```sh
+bunx slashvibe-react preview src/Counter.tsx --port 5173
+```
+
+The entry default-exports the screen component. The CLI writes a
+`.slashvibe-preview/` folder in your project (git-ignored) and serves it with
+hot reload. From a script, use `startPreview({ entry, port, config })` from
+`@nathacks/slashvibe-react/preview`, where `config` gives the settings values.
+
+### In your own page (Vite or any bundler)
+
+```tsx
+import { createBrowserHost, mountControls, mountPreview } from '@nathacks/slashvibe-react/browser';
+import { App } from './App';
+
+const host = createBrowserHost({ 'counter.step': 2 }); // settings values
+mountPreview(<App />, document.getElementById('device')!, host);
+mountControls(document.getElementById('controls')!, host); // optional: STOP, ENTER, VOICE, joystick
+```
+
+### Controls in the preview
+
+| Device         | Keyboard         | On screen                      |
+| -------------- | ---------------- | ------------------------------ |
+| STOP (`KEY3`)  | `3` (hold works) | STOP button                    |
+| ENTER (`KEY2`) | `2`              | ENTER button                   |
+| VOICE (`KEY1`) | `1` (hold works) | VOICE button                   |
+| joystick       | arrow keys       | drag the knob, or click arrows |
+
+The speaker plays through Web Audio and `host.listen` uses the browser
+microphone. `host.log` writes to the console and `useBadge` to the tab title.
+
+## 11. Tests and snapshots
+
+`@nathacks/slashvibe-react/dev` renders a screen headless, through the same
+pipeline as the plugin.
+
+```tsx
+import { beforeAll, expect, test } from 'bun:test';
+import { createHeadlessHost, initRasterForDev, renderHeadless } from '@nathacks/slashvibe-react/dev';
+import Counter from '../src/Counter';
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+beforeAll(() => initRasterForDev()); // or initRasterForDev(FONTS) with your fonts
+
+test('ENTER adds the step', async () => {
+  const host = createHeadlessHost({ 'counter.step': 2 });
+  const screen = renderHeadless(<Counter />, host);
+  await settle();
+
+  host.keys.click('KEY2');
+  await settle();
+
+  expect(screen.text()).toContain('2');
+  expect((await screen.jpeg()).length).toBeGreaterThan(1000);
+
+  screen.unmount();
+});
+```
+
+| Function                                             | What it does                                                                           |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `initRasterForDev(fonts?, pipeline?)`                | Loads fonts and the raster pipeline once per process: `'native'` (default) or `'wasm'` |
+| `createHeadlessHost(config?, overrides?)`            | A host with these settings values; `overrides` replaces any member (`log`, `page`…)    |
+| `renderHeadless(element, host?, { renderer? })`      | Renders the screen; `renderer` matches the build (`'dom'` by default)                  |
+| `screen.text()`                                      | The rendered tree as text (the DOM's HTML with the `dom` renderer), to assert on       |
+| `screen.jpeg({ rotated?, quality? })`                | A JPEG: upright 800 × 480 by default, `rotated: true` for the 480 × 800 device frame   |
+| `screen.unmount()`                                   | Unmounts the tree                                                                      |
+| `host.keys.press(key)`, `release(key)`, `click(key)` | Drive the keys like the device                                                         |
+
+Tips:
+
+- React commits asynchronously: wait a few milliseconds after rendering or
+  pressing a key before reading `text()` or `jpeg()`.
+- **Snapshots**: render each screen, wait until animations have finished, then
+  write `jpeg()` to a file and look at it. That is what the device will show.
+- Test with a fake of your I/O (a fixture data source), never against real
+  services or workloads.
+
+## 12. Building the plugin
+
+`buildPlugin` (run it with Bun) bundles everything the plugin runs into one
+folder, and optionally a zip:
+
+```ts
+import { ALL_TARGETS, buildPlugin } from '@nathacks/slashvibe-react/build';
+
+const built = await buildPlugin({
+  name: 'counter',
+  entry: 'src/plugin.tsx',
+  manifest: 'manifest.json',
+  page: { html: 'src/page/index.html', entry: 'src/page/main.tsx' },
+  fonts: FONTS,
+  engine: 'bun',
+  renderer: 'dom',
+  zip: true,
+});
+// built: [{ target: 'darwin-arm64', dir: 'dist/counter', zip: 'dist/counter.zip' }]
+```
+
+| Option     | Default      | What it does                                                                         |
+| ---------- | ------------ | ------------------------------------------------------------------------------------ |
+| `name`     | (required)   | The output folder name                                                               |
+| `entry`    | (required)   | The file that calls `runPlugin`                                                      |
+| `manifest` | (required)   | Your `manifest.json`; the build writes `entry` (and `engine`) for you                |
+| `outDir`   | `dist`       | Where the folders and zips go                                                        |
+| `engine`   | `node`       | `bun`: one self-contained executable; `node`: `main.js` for the user's Node.js 22.4+ |
+| `renderer` | `dom`        | `dom` or `reconciler`, see [section 8](#8-renderers-dom-and-reconciler)              |
+| `page`     | none         | The plugin page: an HTML file and its script entry                                   |
+| `fonts`    | Geist        | The fonts to bundle, see [section 4](#fonts)                                         |
+| `targets`  | this machine | Platforms to build for, for example `ALL_TARGETS`                                    |
+| `zip`      | `false`      | Also writes `<name>.zip` (uses macOS `ditto`)                                        |
+| `minify`   | `false`      | Minifies the plugin bundle (the page is always minified)                             |
+
+### Engines
+
+| Engine | The plugin is                             | The user installs |
+| ------ | ----------------------------------------- | ----------------- |
+| `bun`  | One executable per platform, Bun included | Nothing           |
+| `node` | `main.js` and its native packages         | Node.js 22.4+     |
+
+With `bun`, the manifest has no `engine` field: SlashVibe only knows `node` and
+`python`, and runs the executable directly. With `node`, the build adds the
+`engine` field and a `package.json` with `"type": "commonjs"` next to `main.js`.
+
+If the native rendering packages cannot load on the user's machine, the plugin
+falls back to WASM (about 3–4× slower) and logs a warning.
+
+### Targets
+
+Without `targets` the build is for the machine that runs it. With targets
+(`darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, `win32-x64`), each
+target gets its own folder and zip (`dist/counter-darwin-arm64/`…). The native
+packages of each platform are downloaded once into a cache, so every platform
+builds from one Mac. Each user imports the zip of their own platform.
+
+### The output
+
+```
+dist/counter/
+  plugin            (bun) or main.js + node_modules/ + package.json (node)
+  manifest.json     entry (and engine) written by the build
+  assets/           fonts (fonts.json + files) and the WASM modules
+  page/             index.html + main.js, when `page` is set
+```
+
+### The page
+
+The app loads the page from `file://`, where module scripts are blocked. The
+build bundles `page.entry` as a classic script (`page/main.js`) and copies your
+HTML: load it with `<script src="./main.js"></script>`, not `type="module"`
+(the build fails if it finds one).
+
+### Rules the build handles for you
+
+| Constraint                                                        | How the build handles it                                    |
+| ----------------------------------------------------------------- | ----------------------------------------------------------- |
+| The app never runs a package manager on the user's machine        | Everything is bundled; native packages are copied in        |
+| A bundler fixes `__dirname` at build time                         | `runPlugin` finds `assets/` next to the executable          |
+| A parent `"type": "module"` would make Node read `main.js` as ESM | The plugin folder gets its own `package.json`               |
+| The app reports keys as numbers                                   | They arrive as `KEY1`–`KEY3`                                |
+| Libraries read `requestAnimationFrame` when they load             | With `dom`, the DOM exists before your entry's first import |
+
+Never use `__dirname` for runtime paths in your own code either: it points at
+your source folder once bundled.
+
+## 13. Installing in SlashVibe
+
+- **Import**: in the app, **Import Plugin…**, then pick the zip or the plugin
+  folder.
+- **During development**: copy the built folder into
+  `~/.slashvibe/plugins/<name>`, then **Restart Plugin** in the app. Restart the
+  app itself after changing `manifest.json`.
+
+  ```sh
+  bun scripts/build.ts && rsync -a --delete dist/counter/ ~/.slashvibe/plugins/counter/
+  ```
+
+- The plugin's **Output** tab shows `host.log` messages and errors; check it
+  first when something does not show.
+
+## 14. Troubleshooting
+
+| Symptom                                                   | Cause and fix                                                                                       |
+| --------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `the screen must render one root element`                 | The tree renders nothing or several roots: wrap the screen in one `Box`                             |
+| Elements pile up or vanish on the device only             | An element with several children lacks `display: flex`; or a CSS feature Satori does not draw       |
+| A box is wider than its `width`                           | Padding is added to the size: set `boxSizing: 'border-box'`                                         |
+| Text in the wrong font                                    | The font is not registered (`fonts`), the name differs, or it is a `.woff2`                         |
+| Text is black or invisible                                | Satori's default color is black: set `color` on the root                                            |
+| A key does nothing                                        | Check the number: STOP is `KEY3`, VOICE is `KEY1`; a newer `useKeys` (or a modal) may take the key  |
+| `onDown` or `onHold` never fires for the joystick         | The joystick only sends clicks: use a function or `onPress`                                         |
+| Animations stutter                                        | A frame takes more than ~33 ms: see [section 9](#9-animation-and-frame-budget)                      |
+| `native pipeline unavailable … using the slower WASM one` | The native packages did not load for this platform: build for the user's target                     |
+| `frame dropped: … over the … limit`                       | The JPEG is over the app's size cap: simplify the screen (large gradients and noise compress badly) |
+| The page is blank in the app                              | The page HTML loads a module script: use a classic `<script src="./main.js">`                       |
+| The preview fails with `NODE_ENV=production`              | Run the preview in development; the CLI restarts itself in development for you                      |
+
+## 15. API reference
+
+### `@nathacks/slashvibe-react`
+
+| Export                            | Description                                                                         |
+| --------------------------------- | ----------------------------------------------------------------------------------- |
+| `Box`                             | A `div` with `display: flex`                                                        |
+| `Text`                            | One line of text with an ellipsis                                                   |
+| `useKeys(map, { modal? })`        | Binds keys and the joystick, see [section 5](#5-keys-and-joystick)                  |
+| `useConfig<T>(key)`               | A setting's value, re-rendered on change                                            |
+| `useBadge(text \| null)`          | The sidebar badge                                                                   |
+| `useHost()`                       | The `SlashVibeHost`                                                                 |
+| `SlashVibeProvider`               | Provides the host to a tree (used by `runPlugin`, the preview and `renderHeadless`) |
+| `KeyRouter`                       | The key layers behind `useKeys`; `host.keys` is one                                 |
+| `LOGICAL_WIDTH`, `LOGICAL_HEIGHT` | `800`, `480`                                                                        |
+| `SPEAKER_RATE`, `MIC_RATE`        | `32000`, `16000`                                                                    |
+| Types                             | `SlashVibeHost`, `Key`, `Binding`, `KeyMap`, `LogLevel`                             |
+
+### `SlashVibeHost`
+
+| Member                                     | Description                                                    |
+| ------------------------------------------ | -------------------------------------------------------------- |
+| `keys`                                     | The `KeyRouter`: `press`, `release`, `click`, `reset`          |
+| `config.get(key)`, `config.onChange(fn)`   | Settings                                                       |
+| `log(message, level?)`                     | The Output tab                                                 |
+| `setBadge(text \| null)`                   | The sidebar badge                                              |
+| `page.post(message)`, `page.onMessage(fn)` | Messages with the plugin page                                  |
+| `playSpeaker(pcm)`                         | 32 kHz mono PCM16 to the device speaker                        |
+| `listen(onFrame, onUnavailable?)`          | 16 kHz mono PCM16 from the device mic; returns a stop function |
+
+### `@nathacks/slashvibe-react/node`
+
+| Export                       | Description                                                               |
+| ---------------------------- | ------------------------------------------------------------------------- |
+| `runPlugin(setup, options?)` | Runs the plugin, see [section 7](#7-the-plugin-entry-runplugin)           |
+| Types                        | `PluginApp` (`{ element, stop? }`), `RunOptions` (`{ fps?, assetsDir? }`) |
+
+### `@nathacks/slashvibe-react/browser`
+
+| Export                                   | Description                                    |
+| ---------------------------------------- | ---------------------------------------------- |
+| `createBrowserHost(config?)`             | A host for the browser                         |
+| `mountPreview(element, container, host)` | Renders the screen at 800 × 480 in `container` |
+| `mountControls(container, host)`         | Draws STOP, ENTER, VOICE and the joystick      |
+| `DeviceControls`                         | The same controls as a React component         |
+
+### `@nathacks/slashvibe-react/preview`
+
+| Export                                    | Description                              |
+| ----------------------------------------- | ---------------------------------------- |
+| `startPreview({ entry, port?, config? })` | Serves the preview with hot reload (Bun) |
+
+### `@nathacks/slashvibe-react/dev`
+
+| Export                                          | Description                                                                     |
+| ----------------------------------------------- | ------------------------------------------------------------------------------- |
+| `initRasterForDev(fonts?, pipeline?)`           | See [section 11](#11-tests-and-snapshots)                                       |
+| `createHeadlessHost(config?, overrides?)`       | A headless host                                                                 |
+| `renderHeadless(element, host?, { renderer? })` | A headless screen                                                               |
+| `rasterize(element, { quality?, rotated? })`    | Draws a React element to a JPEG (quality 80, rotated for the device by default) |
+| `DEFAULT_FONTS`                                 | Geist and Geist Mono                                                            |
+| Types                                           | `FontSpec`, `Renderer`                                                          |
+
+### `@nathacks/slashvibe-react/build`
+
+| Export                 | Description                                                               |
+| ---------------------- | ------------------------------------------------------------------------- |
+| `buildPlugin(options)` | See [section 12](#12-building-the-plugin); returns `BuiltPlugin[]`        |
+| `ALL_TARGETS`          | Every supported platform                                                  |
+| `DEFAULT_FONTS`        | Geist and Geist Mono                                                      |
+| Types                  | `BuildOptions`, `BuiltPlugin`, `Engine`, `Target`, `FontSpec`, `Renderer` |
+
+### CLI
+
+```sh
+slashvibe-react preview <entry.tsx> [--port 5173]
+```

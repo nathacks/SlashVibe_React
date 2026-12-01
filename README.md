@@ -5,6 +5,9 @@ Write SlashVibe device screens in React. The device has no browser: it shows
 you hooks for the keys, joystick, settings and sidebar, previews the same screen
 in a browser, and builds a plugin folder and zip that the SlashVibe app imports.
 
+📖 **[Full guide](docs/guide.md)**: screens, keys, host services, renderers,
+animation and frame budget, preview, tests, build, install and troubleshooting.
+
 ```
 React (any react-dom library) → react-dom → happy-dom (DOM + CSS cascade) → DOM → Satori tree → Satori (flexbox → SVG) → resvg (native) → rotate + JPEG → device
 ```
