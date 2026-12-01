@@ -1,10 +1,10 @@
 import type { ReactNode } from 'react';
 import sv from 'slashvibe';
 import { type SlashVibeHost, SPEAKER_CHUNK_BYTES } from '../core/host';
-import { type Key, KeyRouter } from '../core/keys';
+import type { Key } from '../core/keys';
 import { SlashVibeProvider } from '../react';
 import { rasterize } from '../render/raster';
-import { createRoot, toElement } from '../render/reconciler';
+import { builtRenderer, createKeyRouter, createScreenRoot, type ScreenRoot } from '../render/screen-root';
 import { defaultAssetsDir, loadAssets } from './assets';
 
 export interface PluginApp {
@@ -17,8 +17,6 @@ export interface RunOptions {
   fps?: 15 | 30 | 45 | 60;
 }
 
-type Screen = ReturnType<typeof toElement>;
-
 const DEFAULT_FPS = 15;
 const KEEPALIVE_MS = 1000;
 const SPEAKER_CHUNK_MS = 20;
@@ -27,10 +25,12 @@ const ARROWS = ['UP', 'DOWN', 'LEFT', 'RIGHT'];
 export function runPlugin(setup: (host: SlashVibeHost) => PluginApp, options: RunOptions = {}): void {
   const fps = options.fps ?? DEFAULT_FPS;
   const frameMs = 1000 / fps;
-  const keys = new KeyRouter();
+  // buildPlugin({ renderer }) picks the runtime at build time, like the engine.
+  const renderer = builtRenderer();
+  const keys = createKeyRouter(renderer);
 
   let app: PluginApp | null = null;
-  let root: ReturnType<typeof createRoot> | null = null;
+  let root: ScreenRoot | null = null;
   let visible = false;
   let keepalive: ReturnType<typeof setInterval> | undefined;
 
@@ -108,7 +108,7 @@ export function runPlugin(setup: (host: SlashVibeHost) => PluginApp, options: Ru
     },
   };
 
-  let pendingScreen: Screen = null;
+  let dirty = false;
   let painting = false;
   let lastPaintAt = 0;
   let lastFrame: Buffer | null = null;
@@ -119,29 +119,34 @@ export function runPlugin(setup: (host: SlashVibeHost) => PluginApp, options: Ru
     }
   }
 
-  async function paint(screen: Screen) {
-    pendingScreen = screen;
+  async function paint() {
+    dirty = true;
 
-    // A paint is already running: it will pick up this screen when it is done.
+    // A paint is already running: it will pick up this change when it is done.
     if (painting) {
       return;
     }
 
     painting = true;
 
-    while (pendingScreen) {
-      // PluginLink asks plugins to self-throttle to their fps tier; commits in between collapse into the latest.
+    while (dirty) {
+      // PluginLink asks plugins to self-throttle to their fps tier; DOM changes in between collapse into one frame.
       const wait = lastPaintAt + frameMs - performance.now();
       if (wait > 0) {
         await sleep(wait);
       }
 
-      const next = pendingScreen;
-      pendingScreen = null;
+      dirty = false;
       lastPaintAt = performance.now();
 
       try {
-        const frame = await rasterize(next);
+        const screen = root ? root.screen() : null;
+
+        if (!screen) {
+          continue;
+        }
+
+        const frame = await rasterize(screen);
 
         // rasterize() returns the very same buffer when the screen did not change.
         if (frame === lastFrame) {
@@ -199,7 +204,7 @@ export function runPlugin(setup: (host: SlashVibeHost) => PluginApp, options: Ru
       keepalive = setInterval(sendLastFrame, KEEPALIVE_MS);
 
       app = setup(host);
-      root = createRoot((children) => paint(toElement(children)));
+      root = createScreenRoot(renderer, paint);
       root.render(<SlashVibeProvider host={host}>{app.element}</SlashVibeProvider>);
 
       sv.device.start(fps);

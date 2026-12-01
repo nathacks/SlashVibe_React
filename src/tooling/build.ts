@@ -1,5 +1,8 @@
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { Renderer } from '../render/screen-root';
 import { DEFAULT_FONTS, FONT_LICENSES, type FontEntry, type FontSpec, wasmPaths } from './assets';
 import { hostTarget, NATIVE_PACKAGES, stageNatives, type Target, targetInfo } from './natives';
 
@@ -15,6 +18,7 @@ export interface BuildOptions {
   zip?: boolean;
   minify?: boolean;
   engine?: Engine;
+  renderer?: Renderer;
   targets?: Target[];
 }
 
@@ -26,6 +30,9 @@ export interface BuiltPlugin {
 
 const NODE_ENGINE = { type: 'node', version: '22.4' };
 
+// No extension: the source tree has dom-globals.ts, the published package dom-globals.js.
+const DOM_GLOBALS = fileURLToPath(new URL('../render/dom-globals', import.meta.url));
+
 export async function buildPlugin(options: BuildOptions): Promise<BuiltPlugin[]> {
   const outDir = path.resolve(options.outDir ?? 'dist');
   const engine = options.engine ?? 'node';
@@ -35,32 +42,65 @@ export async function buildPlugin(options: BuildOptions): Promise<BuiltPlugin[]>
   const suffixed = options.targets !== undefined;
 
   const built: BuiltPlugin[] = [];
+  const entryDir = writeEntry(options.entry, options.renderer ?? 'dom');
+  const bundled = { ...options, entry: path.join(entryDir, 'entry.ts') };
 
-  for (const target of targets) {
-    const folderName = suffixed ? `${options.name}-${target}` : options.name;
-    const dir = path.join(outDir, folderName);
-
-    rmSync(dir, { recursive: true, force: true });
-    mkdirSync(path.join(dir, 'assets', 'fonts'), { recursive: true });
-
-    const natives = stageNatives(target);
-    const entry =
-      engine === 'bun'
-        ? await compileForBun(options, dir, target, natives)
-        : await bundleForNode(options, dir, natives);
-
-    if (options.page) {
-      await buildPage(dir, options.page);
+  try {
+    for (const target of targets) {
+      built.push(await buildTarget(bundled, outDir, engine, target, suffixed));
     }
-
-    copyAssets(dir, options.fonts);
-    writeManifest(options.manifest, dir, engine, entry);
-
-    const zip = options.zip ? zipFolder(dir, outDir, folderName) : null;
-    built.push({ target, dir, zip });
+  } finally {
+    rmSync(entryDir, { recursive: true, force: true });
   }
 
   return built;
+}
+
+function writeEntry(entry: string, renderer: Renderer): string {
+  const dir = mkdtempSync(path.join(tmpdir(), 'slashvibe-entry-'));
+  const plugin = `import ${JSON.stringify(path.resolve(entry))};`;
+
+  // Animation libraries read requestAnimationFrame when they load: the DOM must exist before the plugin's first import.
+  if (renderer === 'dom') {
+    writeFileSync(path.join(dir, 'entry.ts'), `import ${JSON.stringify(DOM_GLOBALS)};\n${plugin}\n`);
+    return dir;
+  }
+
+  // ES imports run before the module body, so the choice is set in a module of its own, imported first.
+  const choice = `globalThis[Symbol.for('slashvibe-react.renderer')] = ${JSON.stringify(renderer)};\n`;
+  writeFileSync(path.join(dir, 'renderer.ts'), choice);
+  writeFileSync(path.join(dir, 'entry.ts'), `import './renderer.ts';\n${plugin}\n`);
+
+  return dir;
+}
+
+async function buildTarget(
+  options: BuildOptions,
+  outDir: string,
+  engine: Engine,
+  target: Target,
+  suffixed: boolean,
+): Promise<BuiltPlugin> {
+  const folderName = suffixed ? `${options.name}-${target}` : options.name;
+  const dir = path.join(outDir, folderName);
+
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(path.join(dir, 'assets', 'fonts'), { recursive: true });
+
+  const natives = stageNatives(target);
+  const entry =
+    engine === 'bun' ? await compileForBun(options, dir, target, natives) : await bundleForNode(options, dir, natives);
+
+  if (options.page) {
+    await buildPage(dir, options.page);
+  }
+
+  copyAssets(dir, options.fonts);
+  writeManifest(options.manifest, dir, engine, entry);
+
+  const zip = options.zip ? zipFolder(dir, outDir, folderName) : null;
+
+  return { target, dir, zip };
 }
 
 async function bundleForNode(options: BuildOptions, dir: string, natives: string): Promise<string> {
@@ -209,5 +249,6 @@ function zipFolder(dir: string, outDir: string, name: string): string {
   return zip;
 }
 
+export type { Renderer } from '../render/screen-root';
 export { DEFAULT_FONTS, type FontSpec } from './assets';
 export { ALL_TARGETS, type Target } from './natives';

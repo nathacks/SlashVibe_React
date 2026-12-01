@@ -6,11 +6,18 @@ you hooks for the keys, joystick, settings and sidebar, previews the same screen
 in a browser, and builds a plugin folder and zip that the SlashVibe app imports.
 
 ```
-React (hooks, state) → react-reconciler → Satori (flexbox → SVG) → resvg (native) → rotate + JPEG → device
+React (any react-dom library) → react-dom → happy-dom (DOM + CSS cascade) → DOM → Satori tree → Satori (flexbox → SVG) → resvg (native) → rotate + JPEG → device
 ```
 
-Frames are drawn only on commits, at most at the fps tier, plus a 1 s
-keep-alive; a commit that changes no pixel sends nothing. A plugin runs on one
+The plugin renders with the real react-dom into happy-dom, so libraries written
+for the browser run unchanged: stylesheets and classes resolve through the CSS
+cascade, animation libraries such as motion write their styles into the DOM, and
+the device keys arrive as keyboard events on the focused element (STOP `KEY3` =
+Escape, ENTER `KEY2` = Enter, joystick = arrows; VOICE `KEY1` sends none). Each frame translates the DOM into the flexbox
+subset Satori draws: block flow becomes a column, inline flow a wrapping row.
+
+Frames are drawn only when the DOM changes, at most at the fps tier, plus a 1 s
+keep-alive; a change that moves no pixel sends nothing. A plugin runs on one
 of two engines, picked at build time:
 
 | Engine | The plugin is                                          | Rotate + JPEG | Frame (M2 Max) | The user installs |
@@ -124,6 +131,7 @@ await buildPlugin({
   page: { html: 'src/page/index.html', entry: 'src/page/main.tsx' }, // optional
   zip: true,
   engine: 'bun', // default 'node'
+  renderer: 'dom', // default; 'reconciler' for the runtime without a DOM, see below
 });
 // → dist/my-plugin/ (Import Plugin… or plugin_sdk.sh sync) and dist/my-plugin.zip, for this machine
 
@@ -138,6 +146,16 @@ the native packages of each platform are downloaded once into a cache
 executable with no `engine` field, since SlashVibe only knows `node` and
 `python`. The manifest has no platform field: each user must import the zip
 for their own platform.
+
+**The renderer.** `renderer: 'dom'` (the default) renders with react-dom into
+happy-dom, as described at the top. `renderer: 'reconciler'` turns it off and
+uses the previous runtime: a small React reconciler hands the tree straight to
+Satori, with no DOM, about 2 ms faster a frame on the bench. It draws `<Box>`,
+`<Text>`, inline styles and inline SVG; libraries that need a DOM (motion,
+stylesheets and classes, focus and keyboard events) do not work there. The
+choice is made at build time, like the engine: `runPlugin` reads it from the
+build, nothing to pass at runtime. For tests and snapshots of such a plugin,
+pass the same choice to `renderHeadless(element, host, { renderer: 'reconciler' })`.
 
 **Tests and snapshots** (`@nathacks/slashvibe-react/dev`):
 

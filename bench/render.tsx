@@ -1,8 +1,9 @@
+import '../src/render/dom-globals';
+import type { ReactElement } from 'react';
 import { Box, Text } from '../src';
-import { createRoot, toElement } from '../src/render/reconciler';
+import { createDomRoot } from '../src/render/dom';
+import { toScreen } from '../src/render/translate';
 import { DEFAULT_FONTS, initRasterForDev, rasterize } from '../src/tooling/dev';
-
-type RootElement = ReturnType<typeof toElement>;
 
 const ROWS = ['api', 'web', 'db', 'cache', 'queue', 'worker', 'proxy', 'cron'];
 const WARMUP_FRAMES = 5;
@@ -69,29 +70,39 @@ for (const pipeline of ['wasm', 'native'] as const) {
   await time(`${backend} unchanged`, () => rasterize(<Screen n={1} />));
 }
 
-let onCommit: (screen: RootElement) => void = () => {};
-const root = createRoot((children) => onCommit(toElement(children)));
+let onChange: () => void = () => {};
+const root = createDomRoot(() => onChange());
 
-function renderAndWaitForCommit(n: number): Promise<RootElement> {
+function renderAndWaitForDom(n: number): Promise<void> {
   return new Promise((resolve) => {
-    onCommit = resolve;
+    onChange = resolve;
     root.render(<Screen n={n} />);
   });
 }
 
-await time('React commit only', async (i) => {
-  const screen = await renderAndWaitForCommit(i);
-  return Buffer.from(JSON.stringify(screen?.type ?? ''));
-});
-
-await time('React + frame', async (i) => {
-  const screen = await renderAndWaitForCommit(i + 1000);
+function translate(): ReactElement {
+  const screen = toScreen(root.container);
 
   if (!screen) {
     throw new Error('no root element');
   }
 
-  return rasterize(screen);
+  return screen;
+}
+
+await time('React DOM commit', async (i) => {
+  await renderAndWaitForDom(i);
+  return Buffer.from('');
+});
+
+await time('DOM -> Satori tree', async () => {
+  translate();
+  return Buffer.from('');
+});
+
+await time('React + frame', async (i) => {
+  await renderAndWaitForDom(i + 1000);
+  return rasterize(translate());
 });
 
 function sdkTree(n: number) {

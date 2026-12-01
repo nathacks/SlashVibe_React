@@ -9,6 +9,7 @@ const source = (file: string) => path.join(root, 'src', file);
 const entrypoints = [
   source('index.ts'),
   source('runtime/node.tsx'),
+  source('render/dom-globals.ts'),
   source('runtime/browser.tsx'),
   source('tooling/build.ts'),
   source('tooling/dev.ts'),
