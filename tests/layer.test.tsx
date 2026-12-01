@@ -13,6 +13,13 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+async function waitFor(check: () => boolean, timeoutMs = 2000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!check() && Date.now() < deadline) {
+    await sleep(5);
+  }
+}
+
 function jpegSize(image: Buffer) {
   const header = image.indexOf(BASELINE_FRAME);
 
@@ -142,11 +149,14 @@ describe.each([
   test('keys reach React state; a commit becomes a 480×800 baseline JPEG', async () => {
     const host = createHeadlessHost();
     const screen = renderHeadless(<Counter />, host);
-    await sleep(10);
+
+    // useKeys binds in an effect after the first commit: a cold CI runner needs more than a fixed 10 ms.
+    await waitFor(() => screen.text().includes('count 0'));
+    await sleep(50);
 
     host.keys.press('KEY1');
     host.keys.release('KEY1');
-    await sleep(10);
+    await waitFor(() => screen.text().includes('count 1'));
 
     expect(screen.text()).toContain('count 1');
 
