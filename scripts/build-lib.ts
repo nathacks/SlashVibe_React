@@ -26,6 +26,8 @@ const result = await Bun.build({
   format: 'esm',
   splitting: true,
   packages: 'external',
+  // Without it Bun follows NODE_ENV and emits jsxDEV, which the production React bundled into plugins does not have.
+  jsx: { development: false },
 });
 
 if (!result.success) {
