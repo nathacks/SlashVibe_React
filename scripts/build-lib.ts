@@ -26,6 +26,9 @@ const result = await Bun.build({
   format: 'esm',
   splitting: true,
   packages: 'external',
+  // Bun inlines the NODE_ENV of the shell that builds: built under production, the CLI's restart check became
+  // `if (true)` and the CLI restarted itself forever. It is the user's NODE_ENV, read when the code runs.
+  define: { 'process.env.NODE_ENV': 'process.env.NODE_ENV' },
   // Without it Bun follows NODE_ENV and emits jsxDEV, which the production React bundled into plugins does not have.
   jsx: { development: false },
 });

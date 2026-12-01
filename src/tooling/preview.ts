@@ -46,7 +46,7 @@ export async function startPreview(options: PreviewOptions) {
     path.join(directory, 'index.html'),
     [
       `<!doctype html>`,
-      `<html>`,
+      `<html lang="en">`,
       `  <head><meta charset="utf-8" /><title>preview</title></head>`,
       `  <body style="margin: 0; background: #111; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; min-height: 100vh">`,
       `    <div id="device"></div>`,
