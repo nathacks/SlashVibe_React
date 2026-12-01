@@ -73,6 +73,50 @@ describe('KeyRouter', () => {
 
     keys.unregister(base);
   });
+
+  test('the joystick is held: moves on the push, hold and repeat work on every key', async () => {
+    const keys = new KeyRouter();
+    const log: string[] = [];
+    let step = 1;
+
+    const layer = keys.register({
+      LEFT: () => log.push('left'),
+      RIGHT: { onPress: () => log.push('right'), onHold: () => log.push('right held'), holdMs: 30 },
+      DOWN: { onPress: () => log.push(`down ${step}`), repeat: true },
+    });
+
+    keys.press('LEFT');
+    expect(log).toEqual(['left']);
+    keys.release('LEFT');
+    expect(log).toEqual(['left']);
+
+    keys.press('RIGHT');
+    await sleep(50);
+    keys.release('RIGHT');
+    expect(log).toEqual(['left', 'right held']);
+
+    log.length = 0;
+    keys.press('DOWN');
+    expect(log).toEqual(['down 1']);
+
+    // A re-render between repeats: the repeat calls the new handler.
+    step = 2;
+    keys.update(layer, {
+      LEFT: () => log.push('left'),
+      DOWN: { onPress: () => log.push(`down ${step}`), repeat: true },
+    });
+    await sleep(560);
+    keys.release('DOWN');
+
+    const count = log.length;
+    expect(count).toBeGreaterThanOrEqual(2);
+    expect(log.slice(1).every((entry) => entry === 'down 2')).toBe(true);
+
+    await sleep(150);
+    expect(log.length).toBe(count);
+
+    keys.unregister(layer);
+  });
 });
 
 function Counter() {

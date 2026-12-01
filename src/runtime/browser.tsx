@@ -28,7 +28,7 @@ export function createBrowserHost(config: Record<string, unknown> = {}): SlashVi
   const pageListeners = new Set<(message: unknown) => void>();
   let speakerContext: AudioContext | null = null;
 
-  // KEY1-3 are real buttons (press, hold, release). The arrows only send clicks, like the joystick.
+  // Every key is held like on the device: press, hold, release. The router repeats, not the keyboard.
   window.addEventListener('keydown', (event) => {
     const key = KEYBOARD[event.code];
     if (!key || event.repeat) {
@@ -36,20 +36,20 @@ export function createBrowserHost(config: Record<string, unknown> = {}): SlashVi
     }
 
     event.preventDefault();
-
-    if (key.startsWith('KEY')) {
-      keys.press(key);
-    } else {
-      keys.click(key);
-    }
+    keys.press(key);
   });
 
   window.addEventListener('keyup', (event) => {
     const key = KEYBOARD[event.code];
 
-    if (key?.startsWith('KEY')) {
+    if (key) {
       keys.release(key);
     }
+  });
+
+  // A key released while the tab is in the background never sends its keyup, and would repeat forever.
+  window.addEventListener('blur', () => {
+    keys.reset();
   });
 
   return {
