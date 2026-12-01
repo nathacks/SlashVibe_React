@@ -131,6 +131,7 @@ await buildPlugin({
   page: { html: 'src/page/index.html', entry: 'src/page/main.tsx' }, // optional
   zip: true,
   engine: 'bun', // default 'node'
+  renderer: 'dom', // default; 'reconciler' for the runtime without a DOM, see below
 });
 // → dist/my-plugin/ (Import Plugin… or plugin_sdk.sh sync) and dist/my-plugin.zip, for this machine
 
@@ -145,6 +146,16 @@ the native packages of each platform are downloaded once into a cache
 executable with no `engine` field, since SlashVibe only knows `node` and
 `python`. The manifest has no platform field: each user must import the zip
 for their own platform.
+
+**The renderer.** `renderer: 'dom'` (the default) renders with react-dom into
+happy-dom, as described at the top. `renderer: 'reconciler'` turns it off and
+uses the previous runtime: a small React reconciler hands the tree straight to
+Satori, with no DOM, about 2 ms faster a frame on the bench. It draws `<Box>`,
+`<Text>`, inline styles and inline SVG; libraries that need a DOM (motion,
+stylesheets and classes, focus and keyboard events) do not work there. The
+choice is made at build time, like the engine: `runPlugin` reads it from the
+build, nothing to pass at runtime. For tests and snapshots of such a plugin,
+pass the same choice to `renderHeadless(element, host, { renderer: 'reconciler' })`.
 
 **Tests and snapshots** (`@nathacks/slashvibe-react/dev`):
 

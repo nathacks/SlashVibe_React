@@ -1,12 +1,10 @@
-import '../render/dom-globals';
 import type { ReactNode } from 'react';
 import sv from 'slashvibe';
 import { type SlashVibeHost, SPEAKER_CHUNK_BYTES } from '../core/host';
 import type { Key } from '../core/keys';
 import { SlashVibeProvider } from '../react';
-import { createDomRoot, DomKeyRouter } from '../render/dom';
 import { rasterize } from '../render/raster';
-import { toScreen } from '../render/translate';
+import { builtRenderer, createKeyRouter, createScreenRoot, type ScreenRoot } from '../render/screen-root';
 import { defaultAssetsDir, loadAssets } from './assets';
 
 export interface PluginApp {
@@ -27,10 +25,12 @@ const ARROWS = ['UP', 'DOWN', 'LEFT', 'RIGHT'];
 export function runPlugin(setup: (host: SlashVibeHost) => PluginApp, options: RunOptions = {}): void {
   const fps = options.fps ?? DEFAULT_FPS;
   const frameMs = 1000 / fps;
-  const keys = new DomKeyRouter();
+  // buildPlugin({ renderer }) picks the runtime at build time, like the engine.
+  const renderer = builtRenderer();
+  const keys = createKeyRouter(renderer);
 
   let app: PluginApp | null = null;
-  let root: ReturnType<typeof createDomRoot> | null = null;
+  let root: ScreenRoot | null = null;
   let visible = false;
   let keepalive: ReturnType<typeof setInterval> | undefined;
 
@@ -140,7 +140,7 @@ export function runPlugin(setup: (host: SlashVibeHost) => PluginApp, options: Ru
       lastPaintAt = performance.now();
 
       try {
-        const screen = root ? toScreen(root.container) : null;
+        const screen = root ? root.screen() : null;
 
         if (!screen) {
           continue;
@@ -204,7 +204,7 @@ export function runPlugin(setup: (host: SlashVibeHost) => PluginApp, options: Ru
       keepalive = setInterval(sendLastFrame, KEEPALIVE_MS);
 
       app = setup(host);
-      root = createDomRoot(paint);
+      root = createScreenRoot(renderer, paint);
       root.render(<SlashVibeProvider host={host}>{app.element}</SlashVibeProvider>);
 
       sv.device.start(fps);

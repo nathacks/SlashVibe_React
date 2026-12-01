@@ -4,9 +4,9 @@ import type { ReactElement } from 'react';
 import { createElement } from 'react';
 import type { SlashVibeHost } from '../core/host';
 import { SlashVibeProvider } from '../react';
-import { createDomRoot, DomKeyRouter } from '../render/dom';
+import { DomKeyRouter } from '../render/dom';
 import { initRaster, rasterize } from '../render/raster';
-import { toScreen } from '../render/translate';
+import { createScreenRoot, type Renderer } from '../render/screen-root';
 import { createWasmBackend } from '../render/wasm-backend';
 import { loadBackend } from '../runtime/native-backend';
 import { DEFAULT_FONTS, type FontSpec, wasmPaths } from './assets';
@@ -64,18 +64,22 @@ export function createHeadlessHost(
   };
 }
 
-export function renderHeadless(element: ReactElement, host: SlashVibeHost = createHeadlessHost()) {
-  const root = createDomRoot(() => {});
+export function renderHeadless(
+  element: ReactElement,
+  host: SlashVibeHost = createHeadlessHost(),
+  { renderer = 'dom' }: { renderer?: Renderer } = {},
+) {
+  const root = createScreenRoot(renderer, () => {});
 
   root.render(createElement(SlashVibeProvider, { host, children: element }));
 
   return {
     host,
 
-    text: () => root.container.innerHTML,
+    text: () => root.text(),
 
     jpeg: (options: { rotated?: boolean; quality?: number } = {}) => {
-      const screen = toScreen(root.container);
+      const screen = root.screen();
 
       if (!screen) {
         throw new Error('slashvibe-react: the screen must render one root element');
@@ -89,4 +93,5 @@ export function renderHeadless(element: ReactElement, host: SlashVibeHost = crea
 }
 
 export { rasterize } from '../render/raster';
+export type { Renderer } from '../render/screen-root';
 export { DEFAULT_FONTS, type FontSpec } from './assets';

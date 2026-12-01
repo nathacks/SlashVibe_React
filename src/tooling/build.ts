@@ -2,6 +2,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, write
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { Renderer } from '../render/screen-root';
 import { DEFAULT_FONTS, FONT_LICENSES, type FontEntry, type FontSpec, wasmPaths } from './assets';
 import { hostTarget, NATIVE_PACKAGES, stageNatives, type Target, targetInfo } from './natives';
 
@@ -17,6 +18,7 @@ export interface BuildOptions {
   zip?: boolean;
   minify?: boolean;
   engine?: Engine;
+  renderer?: Renderer;
   targets?: Target[];
 }
 
@@ -40,7 +42,7 @@ export async function buildPlugin(options: BuildOptions): Promise<BuiltPlugin[]>
   const suffixed = options.targets !== undefined;
 
   const built: BuiltPlugin[] = [];
-  const entryDir = writeDomFirstEntry(options.entry);
+  const entryDir = writeEntry(options.entry, options.renderer ?? 'dom');
   const bundled = { ...options, entry: path.join(entryDir, 'entry.ts') };
 
   try {
@@ -54,12 +56,20 @@ export async function buildPlugin(options: BuildOptions): Promise<BuiltPlugin[]>
   return built;
 }
 
-// Animation libraries read requestAnimationFrame when they load: the DOM must exist before the plugin's first import.
-function writeDomFirstEntry(entry: string): string {
+function writeEntry(entry: string, renderer: Renderer): string {
   const dir = mkdtempSync(path.join(tmpdir(), 'slashvibe-entry-'));
-  const imports = [DOM_GLOBALS, path.resolve(entry)].map((file) => `import ${JSON.stringify(file)};`);
+  const plugin = `import ${JSON.stringify(path.resolve(entry))};`;
 
-  writeFileSync(path.join(dir, 'entry.ts'), `${imports.join('\n')}\n`);
+  // Animation libraries read requestAnimationFrame when they load: the DOM must exist before the plugin's first import.
+  if (renderer === 'dom') {
+    writeFileSync(path.join(dir, 'entry.ts'), `import ${JSON.stringify(DOM_GLOBALS)};\n${plugin}\n`);
+    return dir;
+  }
+
+  // ES imports run before the module body, so the choice is set in a module of its own, imported first.
+  const choice = `globalThis[Symbol.for('slashvibe-react.renderer')] = ${JSON.stringify(renderer)};\n`;
+  writeFileSync(path.join(dir, 'renderer.ts'), choice);
+  writeFileSync(path.join(dir, 'entry.ts'), `import './renderer.ts';\n${plugin}\n`);
 
   return dir;
 }
@@ -239,5 +249,6 @@ function zipFolder(dir: string, outDir: string, name: string): string {
   return zip;
 }
 
+export type { Renderer } from '../render/screen-root';
 export { DEFAULT_FONTS, type FontSpec } from './assets';
 export { ALL_TARGETS, type Target } from './natives';

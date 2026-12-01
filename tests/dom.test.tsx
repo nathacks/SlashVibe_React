@@ -141,6 +141,24 @@ describe('DOM runtime', () => {
     screen.unmount();
   });
 
+  test('the reconciler renderer draws the same screen without the DOM runtime', async () => {
+    const element = (
+      <div style={{ ...SCREEN, display: 'flex' }}>
+        <div style={{ display: 'flex', width: 100, height: 100, background: '#ff0000', marginLeft: 300 }} />
+      </div>
+    );
+
+    for (const renderer of ['dom', 'reconciler'] as const) {
+      const screen = renderHeadless(element, createHeadlessHost(), { renderer });
+      await sleep(10);
+
+      expect(isRed(await pixelAt(screen, 350, 50))).toBe(true);
+      expect(isRed(await pixelAt(screen, 50, 50))).toBe(false);
+
+      screen.unmount();
+    }
+  });
+
   test('device keys arrive as keyboard events on the focused element', async () => {
     const received: string[] = [];
 
