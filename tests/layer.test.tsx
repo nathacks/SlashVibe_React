@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
 import jpeg from 'jpeg-js';
 import { useState } from 'react';
-import { Box, KeyRouter, Text, useKeys } from '../src';
+import { Box, KEY_GLYPHS, KeyRouter, Text, useKeys, usePressedKeys, useTween } from '../src';
 import { createHeadlessHost, DEFAULT_FONTS, initRasterForDev, renderHeadless } from '../src/tooling/dev';
 
 const JPEG_START = 0xffd8;
@@ -201,5 +201,66 @@ describe.each([
     expect(second).toBe(first);
 
     screen.unmount();
+  });
+});
+
+describe('device hooks', () => {
+  test('a press is reported; the hold fill waits past a click, then fills for the rest of the hold', async () => {
+    const host = createHeadlessHost();
+
+    function Probe() {
+      const pressed = usePressedKeys({ KEY3: { onPress: () => {}, onHold: () => {}, holdMs: 1200 }, KEY2: () => {} });
+
+      return (
+        <Box style={{ width: 800, height: 480 }}>{`${pressed?.key ?? 'none'}:${pressed?.holdMs ?? 'no-fill'}`}</Box>
+      );
+    }
+
+    const screen = renderHeadless(<Probe />, host);
+    await sleep(20);
+
+    host.keys.press('KEY2');
+    host.keys.release('KEY2');
+    await waitFor(() => screen.text().includes('KEY2:no-fill'));
+    expect(screen.text()).toContain('KEY2:no-fill');
+
+    host.keys.press('KEY3');
+    await sleep(100);
+    host.keys.release('KEY3');
+    await sleep(300);
+    expect(screen.text()).toContain('KEY3:no-fill');
+
+    host.keys.press('KEY3');
+    await sleep(400);
+    expect(screen.text()).toContain('KEY3:950');
+
+    host.keys.release('KEY3');
+    await waitFor(() => screen.text().includes('KEY3:no-fill'));
+    expect(screen.text()).toContain('KEY3:no-fill');
+
+    screen.unmount();
+  });
+
+  test('useTween eases to its target and settles on it exactly', async () => {
+    const values: number[] = [];
+
+    function Probe() {
+      const value = useTween(1, 100, 0);
+      values.push(value);
+
+      return <Box style={{ width: 800, height: 480 }}>{value.toFixed(3)}</Box>;
+    }
+
+    const screen = renderHeadless(<Probe />);
+    await waitFor(() => values.at(-1) === 1, 1000);
+
+    expect(values.at(-1)).toBe(1);
+    expect(values.some((value) => value > 0 && value < 1)).toBe(true);
+
+    screen.unmount();
+  });
+
+  test('every key under the screen has its glyph', () => {
+    expect(Object.keys(KEY_GLYPHS).sort()).toEqual(['enter', 'stop', 'voice']);
   });
 });

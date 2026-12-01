@@ -324,6 +324,29 @@ useKeys({
 - The handlers can change on every render: the layer always calls the latest
   ones.
 
+### Showing the press: `usePressedKeys(map, options)`
+
+The same as `useKeys`, and it also returns the last press of `KEY1`–`KEY3`, so
+the screen can light the key the device took and fill a hold button:
+
+```tsx
+import { KEY_GLYPHS, usePressedKeys } from '@nathacks/slashvibe-react';
+
+const pressed = usePressedKeys({
+  KEY3: { onPress: stop, onHold: remove, holdMs: 1200 },
+  KEY2: open,
+});
+// pressed: { key: 'KEY3', at: 1733069712000, holdMs?: 950 } | null
+```
+
+- `at` is when the key went down: start a short press animation from it.
+- `holdMs` appears 250 ms after a hold key goes down, so a click never starts
+  the fill, and it is the time left until the hold fires: animate a fill over
+  it and it ends exactly as the hold fires. It goes away when the key is
+  released or the hold fires.
+- `KEY_GLYPHS.stop`, `.enter` and `.voice` are the symbols printed on the
+  keys, as SVG paths in a 32 × 32 box, to draw a key bar that matches them.
+
 ### Keyboard events (the `dom` renderer)
 
 With the `dom` renderer the keys also reach the focused DOM element as keyboard
@@ -505,11 +528,14 @@ changes, each one drawn as a full frame.
   />;
   ```
 
-- **For values drawn inside an SVG** (a gauge, an arc), re-render a small
-  component on each `requestAnimationFrame` and keep that component small: a
-  re-render of the whole screen on every frame halves the frame rate. In the
-  plugin, `requestAnimationFrame` runs at 60 Hz, in step with motion, so every
-  device frame gets a fresh value.
+- **For values drawn inside an SVG** (a gauge, an arc), use `useTween(target,
+  durationMs, initial)` in a small component that draws only the SVG: it eases
+  to the target and re-renders that component on each animation frame until it
+  settles. A re-render of the whole screen on every frame halves the frame rate.
+  `useElapsed(trigger, totalMs)` gives the milliseconds since `trigger` last
+  changed, up to `totalMs`, for a one-shot effect; `ease(progress)` is the
+  cubic ease-out both use. In the plugin, animation frames run at 60 Hz, in
+  step with motion, so every device frame gets a fresh value.
 - **Make animations finite.** Once nothing moves, no frame is drawn. An endless
   animation keeps the plugin drawing all the time.
 - Ask for `fps: 30` in `runPlugin` for smooth motion. The app accepts 15, 30, 45
