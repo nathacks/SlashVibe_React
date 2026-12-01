@@ -3,6 +3,8 @@ import { beforeAll, describe, expect, test } from 'bun:test';
 import jpeg from 'jpeg-js';
 import { motion } from 'motion/react';
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
+import { createDomRoot } from '../src/render/dom';
+import { toScreen } from '../src/render/translate';
 import { createHeadlessHost, DEFAULT_FONTS, initRasterForDev, renderHeadless } from '../src/tooling/dev';
 
 const SCREEN = { width: 800, height: 480, background: '#000' };
@@ -81,6 +83,36 @@ describe('DOM runtime', () => {
     expect(isRed(await pixelAt(screen, 350, 50))).toBe(true);
 
     screen.unmount();
+  });
+
+  test('a reused computed style follows its style attribute and what it inherits', async () => {
+    const root = createDomRoot(() => {});
+    const childStyle = () => {
+      const parent = toScreen(root.container) as { props: { children: { props: { style: Record<string, string> } } } };
+      return parent.props.children.props.style;
+    };
+    const render = (color: string, width: number) => {
+      root.render(
+        <div style={{ ...SCREEN, display: 'flex', color }}>
+          <div style={{ display: 'flex', width }}>text</div>
+        </div>,
+      );
+    };
+
+    render('#ff0000', 100);
+    await sleep(10);
+    expect(childStyle().width).toBe('100px');
+
+    render('#0000ff', 100);
+    await sleep(10);
+    // The child inherits the new color: a stale cached style would keep the old one as its own.
+    expect(childStyle().color).toBeUndefined();
+
+    render('#0000ff', 200);
+    await sleep(10);
+    expect(childStyle().width).toBe('200px');
+
+    root.unmount();
   });
 
   test('a motion opacity animation is drawn, and cancelling it does not throw', async () => {

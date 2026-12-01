@@ -21,38 +21,39 @@ export async function loadBackend(
 }
 
 export async function loadNativeBackend(): Promise<RasterBackend> {
-  const resvg = await loadResvg();
-  const backend = typeof Bun !== 'undefined' ? bunImageBackend(resvg) : await sharpBackend(resvg);
+  const renderAsync = await loadResvg();
+  const backend = typeof Bun !== 'undefined' ? bunImageBackend(renderAsync) : await sharpBackend(renderAsync);
 
   // A binary for another platform or one the OS refuses can load and still fail on first use.
-  await backend.encode(backend.render(PROBE_SVG), { quality: 80, rotated: true });
+  await backend.encode(await backend.render(PROBE_SVG), { quality: 80, rotated: true });
 
   return backend;
 }
 
-async function loadResvg(): Promise<ResvgModule['Resvg']> {
+async function loadResvg(): Promise<ResvgModule['renderAsync']> {
   const module = (await import('@resvg/resvg-js')) as ResvgModule & { default?: ResvgModule };
 
-  return module.Resvg ?? module.default?.Resvg;
+  return module.renderAsync ?? module.default?.renderAsync;
 }
 
-function renderWith(Resvg: ResvgModule['Resvg']) {
-  return (svg: string): Pixels => {
+function renderWith(renderAsync: ResvgModule['renderAsync']) {
+  return async (svg: string): Promise<Pixels> => {
+    // On a worker thread: React and the animations keep the main thread while resvg draws (~6 ms a frame).
     // Satori already turned text into paths: scanning system fonts would cost ~150 ms per frame.
-    const image = new Resvg(svg, { background: '#000000', font: { loadSystemFonts: false } }).render();
+    const image = await renderAsync(svg, { background: '#000000', font: { loadSystemFonts: false } });
 
     return { rgba: image.pixels, width: image.width, height: image.height };
   };
 }
 
-function bunImageBackend(Resvg: ResvgModule['Resvg']): RasterBackend {
+function bunImageBackend(renderAsync: ResvgModule['renderAsync']): RasterBackend {
   if (!('Image' in Bun)) {
     throw new Error('Bun.Image needs Bun 1.4 or later');
   }
 
   return {
     name: 'bun-image',
-    render: renderWith(Resvg),
+    render: renderWith(renderAsync),
 
     encode(pixels, { quality, rotated }) {
       // Bun.Image only reads encoded images: a BMP header around the raw pixels is the cheapest one.
@@ -64,13 +65,13 @@ function bunImageBackend(Resvg: ResvgModule['Resvg']): RasterBackend {
   };
 }
 
-async function sharpBackend(Resvg: ResvgModule['Resvg']): Promise<RasterBackend> {
+async function sharpBackend(renderAsync: ResvgModule['renderAsync']): Promise<RasterBackend> {
   const module = (await import('sharp')) as SharpModule & { default?: SharpModule };
   const sharp = module.default ?? module;
 
   return {
     name: 'sharp',
-    render: renderWith(Resvg),
+    render: renderWith(renderAsync),
 
     encode({ rgba, width, height }, { quality, rotated }) {
       const image = sharp(rgba, { raw: { width, height, channels: 4 } });

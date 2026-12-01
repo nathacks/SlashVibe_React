@@ -30,8 +30,8 @@ of two engines, picked at build time:
 
 If the native packages cannot load (another platform, a binary the OS
 refuses), the plugin falls back to resvg-wasm and jpeg-js, about 3–4× slower,
-and logs a warning. Rich screens cost more than these figures: ~25 ms for the
-Docker Guard screens, against ~80 ms on the fallback.
+and logs a warning. Rich screens cost more than these figures: ~17 ms for the
+Docker screens, against ~80 ms on the fallback.
 
 ## Install
 

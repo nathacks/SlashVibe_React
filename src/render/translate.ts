@@ -1,3 +1,4 @@
+import CASCADE_INHERITED from 'happy-dom/lib/css/declaration/computed-style/config/CSSComputedStyleInheritedProperties.js';
 import { createElement, type ReactElement, type ReactNode } from 'react';
 
 interface Translated {
@@ -51,10 +52,31 @@ const INHERITED_PROPERTIES = new Set([
 
 type Style = Record<string, string>;
 
+interface PropertyManager {
+  properties: Record<string, { value: string }>;
+}
+
+interface CachedStyle {
+  attribute: string | null;
+  inherited: string;
+  style: Style;
+}
+
+let propertyManagerKey: symbol | null | undefined;
+
+const CASCADE_INHERITED_NAMES = Object.keys(CASCADE_INHERITED).map(camelCase);
+const styleCache = new WeakMap<Element, CachedStyle>();
+const inheritedKeys = new WeakMap<Style, string>();
+let styleCacheUsable = false;
+
 export function toScreen(container: Element): ReactElement | null {
   if (container.children.length !== 1) {
     return null;
   }
+
+  // Without style sheets an element's computed style only depends on its tag, its style attribute and what it
+  // inherits: a selector could depend on anything else, so a document with style sheets is computed every frame.
+  styleCacheUsable = !hasStyleSheets(container.ownerDocument);
 
   const root = translateElement(container.children[0], readStyle(container));
 
@@ -86,7 +108,7 @@ function translateElement(element: Element, parentStyle: Style): Translated | nu
     return { node: translateSvg(element), inline: true };
   }
 
-  const computed = readStyle(element);
+  const computed = cachedStyle(element, parentStyle);
   const display = computed.display ?? '';
 
   if (display === 'none') {
@@ -152,14 +174,53 @@ function withoutInheritedCopies(style: Style, parentStyle: Style): Style {
   return own;
 }
 
+function hasStyleSheets(document: Document): boolean {
+  const adopted = document.adoptedStyleSheets?.length ?? 0;
+
+  return adopted > 0 || document.querySelector('style,link[rel="stylesheet"]') !== null;
+}
+
+function cachedStyle(element: Element, parentStyle: Style): Style {
+  const attribute = element.getAttribute('style');
+  // A CSS variable can come from any ancestor, and a dialog's default display depends on its open state.
+  const cacheable = styleCacheUsable && element.localName !== 'dialog' && !attribute?.includes('var(');
+
+  if (!cacheable) {
+    return readStyle(element);
+  }
+
+  // happy-dom drops every computed style on any DOM change, so an animation would recompute the whole screen each
+  // frame: an element whose style attribute and inherited values did not change keeps its style.
+  const inherited = inheritedKey(parentStyle);
+  const cached = styleCache.get(element);
+
+  if (cached && cached.attribute === attribute && cached.inherited === inherited) {
+    return cached.style;
+  }
+
+  const style = readStyle(element);
+  styleCache.set(element, { attribute, inherited, style });
+
+  return style;
+}
+
+function inheritedKey(style: Style): string {
+  let key = inheritedKeys.get(style);
+
+  if (key === undefined) {
+    key = CASCADE_INHERITED_NAMES.map((name) => style[name] ?? '').join('|');
+    inheritedKeys.set(style, key);
+  }
+
+  return key;
+}
+
 function readStyle(element: Element): Style {
-  const computed = getComputedStyle(element);
   const style: Style = {};
 
-  for (let index = 0; index < computed.length; index += 1) {
-    const name = computed[index];
-    const value = computed.getPropertyValue(name);
-    const isUsable = value !== '' && !name.startsWith('--');
+  for (const [name, value] of computedEntries(element)) {
+    // A shorthand such as background leaves its unset longhands as "initial": Satori's default already.
+    const isUsable = value !== '' && value !== 'initial' && !name.startsWith('--');
 
     if (isUsable) {
       style[camelCase(name)] = value;
@@ -167,6 +228,33 @@ function readStyle(element: Element): Style {
   }
 
   return style;
+}
+
+function computedEntries(element: Element): [string, string][] {
+  const computed = getComputedStyle(element);
+  const key = findPropertyManagerKey(computed);
+  const readManager = key ? (computed as unknown as Record<symbol, unknown>)[key] : undefined;
+
+  if (typeof readManager === 'function') {
+    const manager = readManager.call(computed) as PropertyManager;
+
+    return Object.entries(manager.properties).map(([name, property]) => [name, property.value]);
+  }
+
+  return Array.from(computed, (name) => [name, computed.getPropertyValue(name)]);
+}
+
+function findPropertyManagerKey(computed: CSSStyleDeclaration): symbol | null {
+  // happy-dom recomputes the cascade and clones the inherited styles on every read of a computed style (length, item,
+  // getPropertyValue): its internal property manager gives all of them in one read. Looked up once, after the DOM exists.
+  if (propertyManagerKey === undefined) {
+    const prototype = Object.getPrototypeOf(computed) ?? {};
+    const symbols = Object.getOwnPropertySymbols(prototype);
+
+    propertyManagerKey = symbols.find((symbol) => symbol.description === 'getPropertyManager') ?? null;
+  }
+
+  return propertyManagerKey;
 }
 
 function translateSvg(element: Element): ReactNode {

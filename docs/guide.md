@@ -506,8 +506,10 @@ changes, each one drawn as a full frame.
   ```
 
 - **For values drawn inside an SVG** (a gauge, an arc), re-render a small
-  component on a timer and keep that component small: a re-render of the whole
-  screen on every frame halves the frame rate.
+  component on each `requestAnimationFrame` and keep that component small: a
+  re-render of the whole screen on every frame halves the frame rate. In the
+  plugin, `requestAnimationFrame` runs at 60 Hz, in step with motion, so every
+  device frame gets a fresh value.
 - **Make animations finite.** Once nothing moves, no frame is drawn. An endless
   animation keeps the plugin drawing all the time.
 - Ask for `fps: 30` in `runPlugin` for smooth motion. The app accepts 15, 30, 45
@@ -516,7 +518,10 @@ changes, each one drawn as a full frame.
 ### The budget
 
 At 30 fps a frame has about **33 ms**: translating the DOM, Satori, resvg and
-the JPEG encoding together. Every frame is redrawn whole, so the cost of a
+the JPEG encoding together. On the native pipeline resvg and the encoding run
+on worker threads, and an element whose style attribute and inherited values did
+not change keeps its computed style (unless the document has style sheets), so
+Satori is most of what is left on the main thread. Every frame is redrawn whole, so the cost of a
 screen is the cost of everything on it, even what does not move. Measured on an
 M-series Mac:
 

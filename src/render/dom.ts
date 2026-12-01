@@ -18,6 +18,8 @@ const DOM_KEYS: Partial<Record<Key, string>> = {
 // happy-dom's Web Animations are empty shells: a library that finds them hands them its animations and nothing moves.
 const HIDDEN_GLOBALS = new Set(['Animation', 'KeyframeEffect']);
 
+const FRAME_MS = 1000 / 60;
+
 type Globals = Record<string | symbol, unknown>;
 
 export function installDom(): Window {
@@ -32,12 +34,27 @@ export function installDom(): Window {
   const window = new Window({ width: 800, height: 480 });
   globals[WINDOW_KEY] = window;
 
+  installFrameClock(window, globals);
   exposeOnGlobal(window, globals);
 
   // motion hands opacity and colors to element.animate() when it exists: happy-dom's version rejects on cancel and kills the process.
   delete (window.Element.prototype as unknown as Globals).animate;
 
   return window;
+}
+
+function installFrameClock(window: Window, globals: Globals): void {
+  const requestAnimationFrame = (callback: (time: number) => void) => {
+    // happy-dom runs animation frames on setImmediate: motion then spins tens of thousands of times a second and
+    // starves the frame pipeline. 60 Hz gives every device frame (30 to 40 fps over USB) a fresh value.
+    return setTimeout(() => callback(performance.now()), FRAME_MS) as unknown as number;
+  };
+  const cancelAnimationFrame = (handle: number) => clearTimeout(handle);
+
+  // Animation libraries capture requestAnimationFrame when they load: it must be in place before they are imported.
+  Object.assign(window, { requestAnimationFrame, cancelAnimationFrame });
+  globals.requestAnimationFrame = requestAnimationFrame;
+  globals.cancelAnimationFrame = cancelAnimationFrame;
 }
 
 // Only names the runtime lacks: native timers, fetch, URL and events stay the runtime's own.

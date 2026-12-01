@@ -24,7 +24,7 @@ export interface EncodeOptions {
 
 export interface RasterBackend {
   name: string;
-  render(svg: string): Pixels;
+  render(svg: string): Pixels | Promise<Pixels>;
   encode(pixels: Pixels, options: EncodeOptions): Promise<Uint8Array>;
 }
 
@@ -90,7 +90,7 @@ export async function rasterize(element: ReactElement, { quality = 80, rotated =
     return lastFrame.jpeg;
   }
 
-  const pixels = backend.render(svg);
+  const pixels = await backend.render(svg);
   const encoded = await backend.encode(pixels, { quality, rotated });
   const jpeg = Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength);
 
