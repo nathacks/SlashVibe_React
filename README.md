@@ -36,8 +36,16 @@ at the registry in your plugin's `.npmrc` (with a token that has
 ```
 
 ```sh
+npm install react react-dom @nathacks/slashvibe-react
+# or
 bun add react react-dom @nathacks/slashvibe-react
 ```
+
+npm and Bun read the same `.npmrc`. The package installs with either; the
+build, the preview server and the `slashvibe-react` CLI run on
+[Bun](https://bun.sh) (they use `Bun.build` and `Bun.serve`), so install Bun
+even if your project uses npm. Screens, tests and `runPlugin` need only Node.js
+22.4+ or Bun.
 
 `slashvibe` (the official client library from the SlashVibe_APP SDK) and
 `react` are peer dependencies: your plugin brings them, so there is one copy of
@@ -95,6 +103,8 @@ Or let the package serve it (Bun, hot reload). The entry default-exports your sc
 
 ```sh
 bunx slashvibe-react preview src/Counter.tsx --port 5173
+# or, with Bun installed
+npx slashvibe-react preview src/Counter.tsx --port 5173
 ```
 
 or `startPreview({ entry, port, config })` from `@nathacks/slashvibe-react/preview`.
@@ -103,7 +113,7 @@ Keyboard: `1` `2` `3` = KEY1–KEY3 (hold works), arrows = joystick. The CLI als
 device's buttons under the screen (STOP, ENTER, VOICE, joystick), clickable; `mountControls(container, host)` does it in your own page. The speaker
 plays through Web Audio, `host.listen` uses the browser microphone.
 
-**The build** (`@nathacks/slashvibe-react/build`, Bun):
+**The build** (`@nathacks/slashvibe-react/build`, run with Bun):
 
 ```ts
 import { buildPlugin } from '@nathacks/slashvibe-react/build';
@@ -184,6 +194,9 @@ bun run typecheck
 bun run bench       # frame cost on Bun; bench:node on Node
 bun run pack        # slashvibe-react.tgz
 ```
+
+`npm run <script>` works the same (`npm run build`, `npm test`, `npm run test:node`…):
+the scripts call Bun themselves, so Bun must be installed either way.
 
 `slashvibe` is never bundled here. Its types are a hand-copied subset in
 `src/slashvibe.d.ts`, because the SDK is not published: re-sync it when the
