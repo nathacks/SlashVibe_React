@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import type { ReactElement } from 'react';
 import { createElement } from 'react';
 import type { SlashVibeHost } from '../core/host';
+import { createStateStore } from '../core/signal';
+import { createSimulatedServices, type SimulatedHost } from '../core/simulated';
 import { SlashVibeProvider } from '../react';
 import { DomKeyRouter } from '../render/dom';
 import { initRaster, rasterize } from '../render/raster';
@@ -41,17 +43,24 @@ export async function initRasterForDev(
 
 export function createHeadlessHost(
   config: Record<string, unknown> = {},
-  overrides: Partial<SlashVibeHost> = {},
-): SlashVibeHost {
+  overrides: Partial<SimulatedHost> = {},
+): SimulatedHost {
   const noop = () => {};
   const subscribeNoop = () => noop;
+  const saved = new Map<string, unknown>();
+  const keys = new DomKeyRouter();
 
   return {
-    keys: new DomKeyRouter(),
+    keys,
     config: {
       get: (key) => config[key],
       onChange: subscribeNoop,
     },
+    state: createStateStore({ get: (key) => saved.get(key), set: (key, value) => saved.set(key, value) }),
+    ...createSimulatedServices(keys, {
+      warn: (message) => console.warn(`slashvibe-react: ${message}`),
+      onLinkSend: noop,
+    }),
     log: noop,
     setBadge: noop,
     page: {

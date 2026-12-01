@@ -31,10 +31,22 @@ const REPEAT_DELAY_MS = 400;
 const REPEAT_EVERY_MS = 100;
 const ARROWS: Key[] = ['UP', 'DOWN', 'LEFT', 'RIGHT'];
 
+export type KeyInterceptor = (key: Key, pressed: boolean) => boolean;
+
 export class KeyRouter {
+  // Set by the host: a key it takes (the joystick moving a native list) reaches no layer.
+  intercept: KeyInterceptor | null = null;
+
   private layers: Layer[] = [];
   private nextId = 1;
   private pressed = new Map<Key, PressedKey>();
+  private observers = new Set<(key: Key, pressed: boolean) => void>();
+
+  onInput(listener: (key: Key, pressed: boolean) => void): () => void {
+    this.observers.add(listener);
+
+    return () => this.observers.delete(listener);
+  }
 
   register(map: KeyMap, modal = false): number {
     const id = this.nextId;
@@ -57,12 +69,16 @@ export class KeyRouter {
     this.layers = this.layers.filter((layer) => layer.id !== id);
   }
 
-  press(key: Key): void {
+  press(key: Key): boolean {
+    if (!this.admit(key, true)) {
+      return false;
+    }
+
     this.cancel(key);
 
     const found = this.findLayer(key);
     if (!found) {
-      return;
+      return true;
     }
 
     // Keep the binding found now: release() calls this one even if the layers change before it.
@@ -76,14 +92,14 @@ export class KeyRouter {
         pressed.holdFired = true;
         binding();
       }
-      return;
+      return true;
     }
 
     binding.onDown?.();
 
     if (binding.repeat) {
       this.startRepeat(key, pressed, binding);
-      return;
+      return true;
     }
 
     if (binding.onHold) {
@@ -94,12 +110,20 @@ export class KeyRouter {
         binding.onHold?.();
       }, holdMs);
     }
+
+    return true;
   }
 
-  release(key: Key): void {
+  release(key: Key): boolean {
+    // A key taken by the host between its press and its release must not stay held, nor fire.
+    if (!this.admit(key, false)) {
+      this.cancel(key);
+      return false;
+    }
+
     const pressed = this.pressed.get(key);
     if (!pressed) {
-      return;
+      return true;
     }
 
     this.pressed.delete(key);
@@ -111,7 +135,7 @@ export class KeyRouter {
       if (!pressed.holdFired) {
         binding();
       }
-      return;
+      return true;
     }
 
     binding.onUp?.();
@@ -119,12 +143,18 @@ export class KeyRouter {
     if (!pressed.holdFired) {
       binding.onPress?.();
     }
+
+    return true;
   }
 
-  click(key: Key): void {
+  click(key: Key): boolean {
+    if (this.intercept?.(key, true)) {
+      return false;
+    }
+
     const binding = this.findBinding(key);
     if (!binding) {
-      return;
+      return true;
     }
 
     if (typeof binding === 'function') {
@@ -132,6 +162,16 @@ export class KeyRouter {
     } else {
       binding.onPress?.();
     }
+
+    return true;
+  }
+
+  private admit(key: Key, pressed: boolean): boolean {
+    for (const observer of this.observers) {
+      observer(key, pressed);
+    }
+
+    return !this.intercept?.(key, pressed);
   }
 
   reset(): void {

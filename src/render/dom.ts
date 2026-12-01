@@ -122,20 +122,35 @@ export function createDomRoot(onChange: () => void) {
 }
 
 export class DomKeyRouter extends KeyRouter {
-  press(key: Key): void {
-    super.press(key);
-    dispatchKey(key, 'keydown');
+  press(key: Key): boolean {
+    const routed = super.press(key);
+
+    if (routed) {
+      dispatchKey(key, 'keydown');
+    }
+
+    return routed;
   }
 
-  release(key: Key): void {
-    super.release(key);
-    dispatchKey(key, 'keyup');
+  release(key: Key): boolean {
+    const routed = super.release(key);
+
+    if (routed) {
+      dispatchKey(key, 'keyup');
+    }
+
+    return routed;
   }
 
-  click(key: Key): void {
-    super.click(key);
-    dispatchKey(key, 'keydown');
-    dispatchKey(key, 'keyup');
+  click(key: Key): boolean {
+    const routed = super.click(key);
+
+    if (routed) {
+      dispatchKey(key, 'keydown');
+      dispatchKey(key, 'keyup');
+    }
+
+    return routed;
   }
 }
 

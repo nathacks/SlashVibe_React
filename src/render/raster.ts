@@ -74,18 +74,28 @@ export function rasterBackendName(): string | null {
   return backend?.name ?? null;
 }
 
-export async function rasterize(element: ReactElement, { quality = 80, rotated = true } = {}): Promise<Buffer> {
+export interface RasterOptions {
+  quality?: number;
+  rotated?: boolean;
+  width?: number;
+  height?: number;
+}
+
+export async function rasterize(
+  element: ReactElement,
+  { quality = 80, rotated = true, width = LOGICAL_WIDTH, height = LOGICAL_HEIGHT }: RasterOptions = {},
+): Promise<Buffer> {
   if (!backend) {
     throw new Error('slashvibe-react: call initRaster first');
   }
 
   const svg = await satori(element, {
-    width: LOGICAL_WIDTH,
-    height: LOGICAL_HEIGHT,
+    width,
+    height,
     fonts,
   });
 
-  const options = `${quality}|${rotated}`;
+  const options = `${quality}|${rotated}|${width}x${height}`;
   if (lastFrame && lastFrame.svg === svg && lastFrame.options === options) {
     return lastFrame.jpeg;
   }
@@ -97,4 +107,23 @@ export async function rasterize(element: ReactElement, { quality = 80, rotated =
   lastFrame = { svg, options, jpeg };
 
   return jpeg;
+}
+
+const QUALITY_STEP = 10;
+const MIN_QUALITY = 40;
+
+export async function rasterizeWithin(
+  element: ReactElement,
+  { maxBytes, width, height }: { maxBytes: number; width?: number; height?: number },
+  quality = 80,
+): Promise<{ jpeg: Buffer; quality: number }> {
+  let jpeg = await rasterize(element, { quality, width, height });
+
+  // A frame over the app's limit is dropped whole: a blurrier frame beats no frame.
+  while (jpeg.length > maxBytes && quality > MIN_QUALITY) {
+    quality -= QUALITY_STEP;
+    jpeg = await rasterize(element, { quality, width, height });
+  }
+
+  return { jpeg, quality };
 }

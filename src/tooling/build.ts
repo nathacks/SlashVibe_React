@@ -2,6 +2,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, write
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { Settings } from '../core/settings';
 import type { Renderer } from '../render/screen-root';
 import { DEFAULT_FONTS, FONT_LICENSES, type FontEntry, type FontSpec, wasmPaths } from './assets';
 import { hostTarget, NATIVE_PACKAGES, stageNatives, type Target, targetInfo } from './natives';
@@ -20,6 +21,7 @@ export interface BuildOptions {
   engine?: Engine;
   renderer?: Renderer;
   targets?: Target[];
+  settings?: Settings;
 }
 
 export interface BuiltPlugin {
@@ -96,7 +98,7 @@ async function buildTarget(
   }
 
   copyAssets(dir, options.fonts);
-  writeManifest(options.manifest, dir, engine, entry);
+  writeManifest(options.manifest, dir, engine, entry, options.settings);
 
   const zip = options.zip ? zipFolder(dir, outDir, folderName) : null;
 
@@ -159,9 +161,45 @@ function embedResvgBinding(bindingPath: string): Bun.BunPlugin {
   };
 }
 
-function writeManifest(source: string, dir: string, engine: Engine, entry: string): void {
+// The app's own limits on a config key: it rejects the whole manifest otherwise.
+const SETTING_KEY = /^[A-Za-z0-9._-]{1,64}$/;
+
+export function manifestConfig(settings: Settings) {
+  return Object.entries(settings).map(([key, setting]) => {
+    if (!SETTING_KEY.test(key)) {
+      throw new Error(`slashvibe-react: setting key "${key}" must be 1-64 letters, digits, ".", "_" or "-"`);
+    }
+
+    if (setting.type === 'choice') {
+      checkChoice(key, setting.options, setting.defaultValue);
+    }
+
+    return { key, ...setting };
+  });
+}
+
+function checkChoice(key: string, options: readonly string[], defaultValue: string | undefined): void {
+  if (options.length === 0) {
+    throw new Error(`slashvibe-react: setting "${key}" is a choice without options`);
+  }
+
+  if (defaultValue !== undefined && !options.includes(defaultValue)) {
+    throw new Error(`slashvibe-react: setting "${key}" defaults to "${defaultValue}", which is not one of its options`);
+  }
+}
+
+function writeManifest(source: string, dir: string, engine: Engine, entry: string, settings?: Settings): void {
   const manifest = JSON.parse(readFileSync(path.resolve(source), 'utf8'));
   manifest.entry = entry;
+
+  if (settings) {
+    // Two lists of settings would drift apart: the code's typed list is the only one.
+    if (manifest.config) {
+      throw new Error('slashvibe-react: remove "config" from the manifest, buildPlugin({ settings }) writes it');
+    }
+
+    manifest.config = manifestConfig(settings);
+  }
 
   // SlashVibe only knows node and python as engines: a compiled Bun plugin is a self-contained executable.
   if (engine === 'bun') {

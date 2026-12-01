@@ -1,7 +1,8 @@
 import { type CSSProperties, type PointerEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { SlashVibeHost } from '../core/host';
+import type { Language, SlashVibeHost } from '../core/host';
 import type { Key, KeyRouter } from '../core/keys';
+import type { Signal } from '../core/signal';
 
 const PANEL_STYLE: CSSProperties = {
   display: 'flex',
@@ -107,8 +108,66 @@ interface ControlsProps {
   keys: KeyRouter;
 }
 
+interface Simulated {
+  visible: Signal<boolean>;
+  language: Signal<Language>;
+}
+
+function isSimulated(host: SlashVibeHost): host is SlashVibeHost & Simulated {
+  return 'set' in host.visible && 'set' in host.language;
+}
+
 export function mountControls(container: HTMLElement, host: SlashVibeHost) {
-  createRoot(container).render(<DeviceControls keys={host.keys} />);
+  createRoot(container).render(
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}>
+      <DeviceControls keys={host.keys} />
+      {isSimulated(host) ? <HostSwitches host={host} /> : null}
+    </div>,
+  );
+}
+
+const SWITCH_STYLE: CSSProperties = {
+  padding: '6px 14px',
+  border: '2px solid #222',
+  borderRadius: 8,
+  fontFamily: "'Geist Sans', sans-serif",
+  fontSize: 13,
+  fontWeight: 700,
+  cursor: 'pointer',
+};
+
+function useSignal<T>(signal: Signal<T>): T {
+  const [value, setValue] = useState(signal.get());
+
+  useEffect(() => signal.onChange(() => setValue(signal.get())), [signal]);
+
+  return value;
+}
+
+function HostSwitches({ host }: { host: Simulated }) {
+  const visible = useSignal(host.visible);
+  const language = useSignal(host.language);
+
+  const switchStyle = (on: boolean): CSSProperties => ({
+    ...SWITCH_STYLE,
+    background: on ? '#222' : '#e8e8e8',
+    color: on ? '#fff' : '#222',
+  });
+
+  // What the app does on its own: hide the screen (KEY4, another plugin) and switch its language.
+  return (
+    <div style={{ display: 'flex', gap: 8 }}>
+      <button type="button" style={switchStyle(visible)} onClick={() => host.visible.set(!visible)}>
+        {visible ? 'SCREEN SHOWN' : 'SCREEN HIDDEN'}
+      </button>
+      <button type="button" style={switchStyle(language === 'en')} onClick={() => host.language.set('en')}>
+        EN
+      </button>
+      <button type="button" style={switchStyle(language === 'zh-Hans')} onClick={() => host.language.set('zh-Hans')}>
+        中文
+      </button>
+    </div>
+  );
 }
 
 export function DeviceControls({ keys }: ControlsProps) {

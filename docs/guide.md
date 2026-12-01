@@ -56,6 +56,18 @@ The package has one entry point per place:
 
 ## 2. Quick start
 
+### Start from a template
+
+```sh
+bunx slashvibe-react init my-plugin
+```
+
+`init` writes a project into an empty folder: `manifest.json`, typed settings
+(`src/settings.ts`), a screen, the plugin entry, a build script, a test and the
+`.npmrc`, then prints the commands that install the packages. The manifest id
+starts as `com.example.<name>`: change it to a domain you own before you
+release, it can never change after.
+
 ### Install
 
 The package is on GitHub Packages. Point the scope at the registry with a token
@@ -370,6 +382,33 @@ When the selection lives elsewhere (in your own state, to survive a change of
 screen), call `windowed(rows, selectedKey, visible, previousStart)` and keep
 the returned `start` for the next call.
 
+### Ready-made components
+
+They draw on the black screen in white, take their keys with `useKeys`, and
+render the same in Satori and in the browser.
+
+```tsx
+<Menu items={[{ key: 'ps', label: 'Containers', detail: '12' }]} onSelect={open} onBack={close} visible={6} />;
+```
+
+| Component or hook                                                              | What it does                                                                                                                                                                                                    |
+| ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<Menu items onSelect onBack? visible? rowHeight? active? renderItem?>`        | A list on `useWindowedList`: joystick up and down (held, it repeats), ENTER picks, STOP calls `onBack`. `active={false}` releases its keys.                                                                     |
+| `<Confirm title message? confirmLabel? cancelLabel? tone? onConfirm onCancel>` | A question over the screen: ENTER confirms, STOP cancels. It is modal: the screen under it gets no key.                                                                                                         |
+| `<OnScreenKeyboard onSubmit onCancel? initial? title? maxLength?>`             | Text entry with the joystick: ENTER types the key under the cursor (`ABC` shifts, `OK` submits), STOP erases, a held STOP calls `onCancel`. Modal.                                                              |
+| `<FocusGroup axis?>` and `useFocus(id)`                                        | Moves the focus between parts of a screen: left and right (`axis="vertical"`: up and down) walk the parts in render order. `useFocus` returns `{ focused, focus }`; pass `active={focused}` to a `Menu` inside. |
+| `<ProgressBar value tone?>`                                                    | A bar from 0 to 1                                                                                                                                                                                               |
+| `<Spinner size? tone?>`                                                        | Three dots that take turns, four steps a second                                                                                                                                                                 |
+| `<StatusMessage tone?>` and `useToast(durationMs?)`                            | A message with a colored edge; `useToast` returns `{ toast, show(text, tone?) }` and clears it after `durationMs` (2 s)                                                                                         |
+
+`tone` is `normal`, `accent`, `success`, `warning` or `error` (colors in
+`TONE_COLORS`).
+
+A modal component opened **after** the screen took its keys sits on top of
+them, which is what happens when a key opens it. One that is on the screen
+from the first render registers before its parents: show it from state set by
+a key or an event, not unconditionally.
+
 ### Keyboard events (the `dom` renderer)
 
 With the `dom` renderer the keys also reach the focused DOM element as keyboard
@@ -401,8 +440,116 @@ Settings are declared in `manifest.json` under `config`: `key`, `title`,
 changes. Outside React, use `host.config.get(key)` and
 `host.config.onChange(listener)` (it returns an unsubscribe function).
 
+**Typed settings.** Declare them once in code and let the build write the
+manifest's `config`:
+
+```ts
+// src/settings.ts
+import { defineSettings } from '@nathacks/slashvibe-react';
+
+export const settings = defineSettings({
+  'counter.step': { title: 'Step', type: 'number', defaultValue: 1 },
+  'counter.theme': { title: 'Theme', type: 'choice', options: ['dark', 'light'] },
+});
+```
+
+```tsx
+const step = useSetting(settings, 'counter.step'); // number
+const theme = useSetting(settings, 'counter.theme'); // 'dark' | 'light'
+```
+
+```ts
+await buildPlugin({ ...options, settings }); // writes manifest.config, checks keys and choices
+```
+
+`useSetting` falls back to the declared default, then to the app's own (the
+first choice, `''`, `0`, `false`): the app always writes every key, so the
+fallback only shows in the preview and in tests. With `settings`, leave
+`config` out of `manifest.json`: the build refuses two lists.
+
 Read a `secret` with `config.get` only when you need it. Never log it, never put
 it on a command line or in a URL: logs land on the plugin's Output tab.
+
+### Persistent state: `usePersistentState(key, initial)`
+
+```tsx
+const [favorites, setFavorites] = usePersistentState<string[]>('favorites', []);
+setFavorites((current) => [...current, id]);
+```
+
+Like `useState`, but the value survives a restart and an upgrade: the app
+stores it in `state.json` in the plugin's data directory. Values must be JSON.
+Every component reading the same key re-renders together. Outside React:
+`host.state.get(key)`, `host.state.set(key, value)`. In the preview the state
+lives in `localStorage`; in tests, in memory. For files, write to
+`host.dataPath` (the data directory, `null` in the preview), never next to the
+plugin: an upgrade replaces that folder.
+
+### Shown or hidden: `useVisible()`
+
+`true` while the device shows the plugin. It turns `false` when the user
+switches the device to something else or another plugin takes the screen. The
+plugin already stops drawing frames while hidden; use `useVisible` to pause
+your own work too (polling, timers, endless animations).
+
+### The app's native components: `<DeviceView>`
+
+Besides pixel frames, the app can draw a tree of its own components in its
+native style (cards, Space Grotesk, a green accent). While a `<DeviceView>` is
+mounted, the device shows its tree instead of your React screen; once it
+unmounts, the plugin goes back to pixel frames.
+
+```tsx
+const tree: ViewNode = {
+  type: 'stack',
+  children: [
+    { type: 'text', text: 'Builds', style: 'title' },
+    { type: 'list', items: builds.map((build) => ({ title: build.name, caption: build.status, tone: 'accent' })) },
+  ],
+};
+
+return <DeviceView tree={tree} onSelect={(index) => setRow(index)} />;
+```
+
+- Components: `stack`, `text`, `list`, `stat`, `progress`, `timer`, `icon`,
+  `image`, `hints`, typed as `ViewNode` (see the SDK's `display.md` for every
+  field).
+- Joystick up and down move the first `list` and call `onSelect(index)`; they
+  never reach your `useKeys` while a list is shown. Set `selected` yourself to
+  move it: a new value wins over the joystick's row.
+- The tree is sent when its content changes, at most every 100 ms (the app
+  drops faster trees); the app's library resends it every second.
+- Limits: 200 nodes, 50 items per list, 500 characters per string. The preview
+  and the headless host warn about a tree past them (`viewProblems(tree)`); the
+  app would reject it (`frame rejected: invalidView` in the Output tab).
+- In the preview, `ViewScreen` draws the tree over your screen in a close
+  imitation of the app's style (Geist instead of Space Grotesk, placeholders
+  for icons and images). In tests, read `host.view.tree.get()`.
+- Without React: `host.view.render(tree)`, `host.view.render(null)`,
+  `host.view.onSelect(fn)`.
+
+### The screen session: `host.screen`
+
+`host.screen.parameters` holds what the app granted for the session (`width`,
+`height`, `logicalWidth`, `logicalHeight`, `format`, `maxFrameBytes`, `fps`),
+`null` while hidden; frames are drawn at that size and paced at that rate.
+`host.screen.stop()` gives the screen back to the app; `host.screen.start()`
+asks for it again. Read the parameters in a screen with
+`useWatched(useHost().screen.parameters)`.
+
+### Language: `useLanguage()` and `useMessages(messages)`
+
+```tsx
+const text = useMessages({
+  en: { title: 'Containers', empty: 'Nothing running' },
+  'zh-Hans': { title: '容器' },
+});
+// text.empty falls back to English
+```
+
+The app's language: `'en'` or `'zh-Hans'`. It changes while the plugin runs
+only for plugins with a page. Geist has no Chinese glyphs: bundle a CJK font
+(`fonts` in `buildPlugin`) before you show Chinese on the device.
 
 ### Logs: `host.log(message, level)`
 
@@ -443,6 +590,18 @@ sends it to the device in 20 ms chunks and pads the last one with silence.
 Sound plays only while the device shows the plugin: anything queued while it is
 hidden is dropped.
 
+`tone(notes, volume?)` makes the PCM of a short sound from `[frequency, seconds]`
+notes (`0` is a silence), with a fade on each edge so it does not click:
+
+```ts
+host.playSpeaker(
+  tone([
+    [880, 0.12],
+    [1320, 0.18],
+  ]),
+);
+```
+
 ### Microphone: `host.listen(onFrame, onUnavailable)`
 
 ```ts
@@ -455,7 +614,54 @@ stop();
 ```
 
 The host may reuse the buffer it hands you: copy a frame you keep. In the
-preview, `listen` uses the browser microphone.
+preview, `listen` uses the browser microphone. A third argument picks the
+source: `'deviceMic'` (default) or `'systemMic'`, the Mac's default input.
+`onUnavailable` gets the reason the source was refused or lost
+(`permissionDenied`, `deviceUnavailable`, `interrupted`…); the app's library
+subscribes again on its own, and frames resume when it succeeds.
+
+`onFrame` also gets the format of the subscription (`{ sampleRate, channels,
+encoding }`). The app gives a plugin one subscription: every `listen` shares
+it, the last stop ends it, and the last origin asked for is the one heard.
+`host.mic` holds its status: `{ subscribed, origin, format }`.
+
+In a screen, `useMic({ origin?, enabled?, onFrame? })` listens while it is
+mounted and `enabled`, and returns `{ level, error, subscribed, origin, format }`:
+the loudness of the last frame (0 to 1, for a meter), the last reason the
+source failed (cleared by the next frame), and the subscription's status.
+
+### Raw input: `host.input`
+
+`useKeys` is built on the raw events; they are there when you need the device's
+own data:
+
+| Member                 | Gets                                                                                                                     |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `input.onKeyEvent(fn)` | Every press and release of KEY1–KEY3: `{ key, pressed, sequence, eventTimeMs, generation }`                              |
+| `input.onJoystick(fn)` | Every joystick change: `{ direction or reset, sequence, eventTimeMs, generation }`                                       |
+| `input.onKey(fn)`      | The app library's clicks: KEY1–KEY3 on release, a direction once per push (not up and down while a native list is shown) |
+
+When `generation` changes, the device voids the keys it reported before: the
+plugin releases every held key, so no hold or repeat survives a reconnection.
+In the preview and in tests the events are rebuilt from the keys, with
+`generation` 0.
+
+### Connection: `host.ready`, `host.capabilities`, `host.onHostError`
+
+`host.ready` turns `true` once the plugin is connected to the app;
+`host.capabilities` then lists what this version of the app offers (`display`,
+`input`, `mic`, `speaker`, `page`, `view`). `host.onHostError(fn)` gets the
+errors the app sends before closing the connection (`unauthorized`,
+`unsupportedVersion`, `invalidMessage`); the app's library already writes them
+to the Output tab. `host.configPath` and `host.dataPath` are the paths of the
+settings file and of the data directory (`null` in the preview and in tests).
+
+### Raw protocol: `host.link`
+
+For a message this package and the app's library do not know yet:
+`host.link.send(op, fields)` and `host.link.onMessage(fn)` (every message the
+app sends). Never send `hello`, `ready` or `pong`. In the preview, `send` goes
+to the console.
 
 ## 7. The plugin entry: `runPlugin`
 
@@ -581,6 +787,11 @@ M-series Mac:
 | Each `<Text>` (it clips to add the ellipsis) | ~0.5–1 ms      | A plain `Box` for labels that cannot be too long |
 | A rotated, encoded empty frame               | ~4 ms          |                                                  |
 
+Each frame must fit the app's size limit (`maxFrameBytes`, 512 KB today). When
+one does not, the plugin lowers the JPEG quality from 80 in steps of 10, down to
+40, keeps that quality for the next frames and logs a warning. It logs the
+reason of any frame the app still rejects.
+
 When a screen feels slow, measure it: render it headless, change something, and
 time `screen.jpeg()` (an unchanged screen is served from cache and looks
 falsely fast).
@@ -625,6 +836,11 @@ mountControls(document.getElementById('controls')!, host); // optional: STOP, EN
 The speaker plays through Web Audio and `host.listen` uses the browser
 microphone. `host.log` writes to the console and `useBadge` to the tab title.
 
+Under the buttons, **SCREEN SHOWN / HIDDEN** plays what the app does when the
+device leaves the plugin (`useVisible`, the screen is dimmed), and **EN / 中文**
+switches the language (`useLanguage`). `createBrowserHost` returns them as
+`host.visible.set(…)` and `host.language.set(…)` for your own page.
+
 ## 11. Tests and snapshots
 
 `@nathacks/slashvibe-react/dev` renders a screen headless, through the same
@@ -663,6 +879,11 @@ test('ENTER adds the step', async () => {
 | `screen.jpeg({ rotated?, quality? })`                | A JPEG: upright 800 × 480 by default, `rotated: true` for the 480 × 800 device frame   |
 | `screen.unmount()`                                   | Unmounts the tree                                                                      |
 | `host.keys.press(key)`, `release(key)`, `click(key)` | Drive the keys like the device                                                         |
+| `host.state`                                         | The persistent state, in memory                                                        |
+
+The headless host is visible and in English. To test the other cases, pass your
+own signals: `createHeadlessHost(config, { visible: createSignal(false), language: createSignal('zh-Hans') })`,
+then call `.set(…)` on them during the test.
 
 Tips:
 
@@ -707,6 +928,7 @@ const built = await buildPlugin({
 | `targets`  | this machine | Platforms to build for, for example `ALL_TARGETS`                                    |
 | `zip`      | `false`      | Also writes `<name>.zip` (uses macOS `ditto`)                                        |
 | `minify`   | `false`      | Minifies the plugin bundle (the page is always minified)                             |
+| `settings` | none         | Typed settings from `defineSettings`: written as the manifest's `config`             |
 
 ### Engines
 
@@ -788,7 +1010,7 @@ your source folder once bundled.
 | Holding the joystick moves only once                      | A function or `onPress` fires once per push: add `repeat: true`                                     |
 | Animations stutter                                        | A frame takes more than ~33 ms: see [section 9](#9-animation-and-frame-budget)                      |
 | `native pipeline unavailable … using the slower WASM one` | The native packages did not load for this platform: build for the user's target                     |
-| `frame dropped: … over the … limit`                       | The JPEG is over the app's size cap: simplify the screen (large gradients and noise compress badly) |
+| `JPEG quality lowered to …`                               | Frames were over the app's size cap: simplify the screen (large gradients and noise compress badly) |
 | The page is blank in the app                              | The page HTML loads a module script: use a classic `<script src="./main.js">`                       |
 | The preview fails with `NODE_ENV=production`              | Run the preview in development; the CLI restarts itself in development for you                      |
 
@@ -796,31 +1018,82 @@ your source folder once bundled.
 
 ### `@nathacks/slashvibe-react`
 
-| Export                            | Description                                                                         |
-| --------------------------------- | ----------------------------------------------------------------------------------- |
-| `Box`                             | A `div` with `display: flex`                                                        |
-| `Text`                            | One line of text with an ellipsis                                                   |
-| `useKeys(map, { modal? })`        | Binds keys and the joystick, see [section 5](#5-keys-and-joystick)                  |
-| `useConfig<T>(key)`               | A setting's value, re-rendered on change                                            |
-| `useBadge(text \| null)`          | The sidebar badge                                                                   |
-| `useHost()`                       | The `SlashVibeHost`                                                                 |
-| `SlashVibeProvider`               | Provides the host to a tree (used by `runPlugin`, the preview and `renderHeadless`) |
-| `KeyRouter`                       | The key layers behind `useKeys`; `host.keys` is one                                 |
-| `LOGICAL_WIDTH`, `LOGICAL_HEIGHT` | `800`, `480`                                                                        |
-| `SPEAKER_RATE`, `MIC_RATE`        | `32000`, `16000`                                                                    |
-| Types                             | `SlashVibeHost`, `Key`, `Binding`, `KeyMap`, `LogLevel`                             |
+| Export                                                                | Description                                                                                                     |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `Box`                                                                 | A `div` with `display: flex`                                                                                    |
+| `Text`                                                                | One line of text with an ellipsis                                                                               |
+| `useKeys(map, { modal? })`                                            | Binds keys and the joystick, see [section 5](#5-keys-and-joystick)                                              |
+| `useConfig<T>(key)`                                                   | A setting's value, re-rendered on change                                                                        |
+| `defineSettings`, `useSetting`                                        | Typed settings, see [section 6](#6-host-services)                                                               |
+| `usePersistentState(key, initial)`                                    | State saved across restarts                                                                                     |
+| `useVisible()`                                                        | Whether the device shows the plugin                                                                             |
+| `useLanguage()`, `useMessages()`                                      | The app's language and the matching texts                                                                       |
+| `useWatched(value)`                                                   | The current value of a watched host value (`screen.parameters`, `ready`, `mic`…)                                |
+| `DeviceView`, `ViewScreen`, `viewProblems`, `findList`, `VIEW_LIMITS` | The app's native components, see [section 6](#the-apps-native-components-deviceview)                            |
+| `useMic(options?)`                                                    | The microphone, with its level and error                                                                        |
+| `tone(notes, volume?)`                                                | PCM of a short sound for `playSpeaker`                                                                          |
+| `Menu`, `Confirm`, `OnScreenKeyboard`, `FocusGroup`, `useFocus`       | See [ready-made components](#ready-made-components)                                                             |
+| `ProgressBar`, `Spinner`, `StatusMessage`, `useToast`, `TONE_COLORS`  | See [ready-made components](#ready-made-components)                                                             |
+| `createSignal`, `createStateStore`                                    | The observable values a host is made of, to write a host or a test                                              |
+| `useBadge(text \| null)`                                              | The sidebar badge                                                                                               |
+| `useHost()`                                                           | The `SlashVibeHost`                                                                                             |
+| `SlashVibeProvider`                                                   | Provides the host to a tree (used by `runPlugin`, the preview and `renderHeadless`)                             |
+| `KeyRouter`                                                           | The key layers behind `useKeys`; `host.keys` is one                                                             |
+| `LOGICAL_WIDTH`, `LOGICAL_HEIGHT`                                     | `800`, `480`                                                                                                    |
+| `SPEAKER_RATE`, `MIC_RATE`                                            | `32000`, `16000`                                                                                                |
+| Types                                                                 | `SlashVibeHost`, `Key`, `Binding`, `KeyMap`, `LogLevel`, `Language`, `MicOrigin`, `Setting`, `Settings`, `Tone` |
 
 ### `SlashVibeHost`
 
-| Member                                     | Description                                                    |
-| ------------------------------------------ | -------------------------------------------------------------- |
-| `keys`                                     | The `KeyRouter`: `press`, `release`, `click`, `reset`          |
-| `config.get(key)`, `config.onChange(fn)`   | Settings                                                       |
-| `log(message, level?)`                     | The Output tab                                                 |
-| `setBadge(text \| null)`                   | The sidebar badge                                              |
-| `page.post(message)`, `page.onMessage(fn)` | Messages with the plugin page                                  |
-| `playSpeaker(pcm)`                         | 32 kHz mono PCM16 to the device speaker                        |
-| `listen(onFrame, onUnavailable?)`          | 16 kHz mono PCM16 from the device mic; returns a stop function |
+| Member                                                            | Description                                                   |
+| ----------------------------------------------------------------- | ------------------------------------------------------------- |
+| `keys`                                                            | The `KeyRouter`: `press`, `release`, `click`, `reset`         |
+| `config.get(key)`, `config.onChange(fn)`                          | Settings                                                      |
+| `log(message, level?)`                                            | The Output tab                                                |
+| `setBadge(text \| null)`                                          | The sidebar badge                                             |
+| `page.post(message)`, `page.onMessage(fn)`                        | Messages with the plugin page                                 |
+| `playSpeaker(pcm)`                                                | 32 kHz mono PCM16 to the device speaker                       |
+| `listen(onFrame, onUnavailable?, origin?)`                        | 16 kHz mono PCM16 from the mic; returns a stop function       |
+| `state.get(key)`, `state.set(key, value)`, `state.onChange(fn)`   | State saved across restarts                                   |
+| `visible.get()`, `visible.onChange(fn)`                           | Whether the device shows the plugin                           |
+| `language.get()`, `language.onChange(fn)`                         | `'en'` or `'zh-Hans'`                                         |
+| `dataPath`, `configPath`                                          | The data directory and the settings file, or `null`           |
+| `ready`, `capabilities`, `onHostError(fn)`                        | The connection to the app                                     |
+| `screen.parameters`, `screen.start()`, `screen.stop()`            | The display session                                           |
+| `view.render(tree \| null)`, `view.onSelect(fn)`, `view.tree`     | The app's native components                                   |
+| `input.onKey(fn)`, `input.onKeyEvent(fn)`, `input.onJoystick(fn)` | Raw input                                                     |
+| `link.send(op, fields?)`, `link.onMessage(fn)`                    | The raw protocol                                              |
+| `mic`                                                             | The microphone subscription: `{ subscribed, origin, format }` |
+
+`visible`, `language`, `ready`, `capabilities`, `mic`, `screen.parameters` and
+`view.tree` are watched values: `get()` and `onChange(fn)`, or `useWatched(value)`
+in a screen.
+
+### Coverage of the `slashvibe` library
+
+Every member of the app's library has its place in the host:
+
+| `slashvibe`                                          | `slashvibe-react`                                                 |
+| ---------------------------------------------------- | ----------------------------------------------------------------- |
+| `run`, `activate(context)`, `deactivate`             | `runPlugin(setup)`, `PluginApp.stop`                              |
+| `ready`, `onReady`, `capabilities`                   | `host.ready`, `host.capabilities`                                 |
+| `onHostError`                                        | `host.onHostError`                                                |
+| `device.start`, `device.stop`, `device.parameters`   | `runPlugin({ fps })`, `host.screen`                               |
+| `device.sendFrame`                                   | the React screen, drawn by `runPlugin`                            |
+| `device.render`, `device.onSelect`                   | `<DeviceView>`, `host.view`                                       |
+| `device.sendSpeaker`                                 | `host.playSpeaker`, `tone`                                        |
+| `device.onKey`, `onKeyEvent`, `onJoystick`           | `useKeys`, `host.input`                                           |
+| `device.onVisible`, `onHidden`                       | `useVisible`, `host.visible`                                      |
+| `device.onDenied`, `onStopped`, `onFrameRejected`    | the Output tab; frames over the size cap get a lower JPEG quality |
+| `mic.*`                                              | `host.listen`, `host.mic`, `useMic`                               |
+| `page.post`, `page.onMessage`                        | `host.page`                                                       |
+| `sidebar.setBadge`                                   | `useBadge`, `host.setBadge`                                       |
+| `config.get`, `config.onChange`                      | `useConfig`, `useSetting`, `host.config`                          |
+| `env.language`, `env.onLanguageChange`               | `useLanguage`, `useMessages`, `host.language`                     |
+| `env.configPath`, `env.dataPath`, `context.dataPath` | `host.configPath`, `host.dataPath`                                |
+| `context.state`                                      | `usePersistentState`, `host.state`                                |
+| `link.send`, `link.onMessage`                        | `host.link`                                                       |
+| `log`                                                | `host.log`                                                        |
 
 ### `@nathacks/slashvibe-react/node`
 
@@ -831,12 +1104,12 @@ your source folder once bundled.
 
 ### `@nathacks/slashvibe-react/browser`
 
-| Export                                   | Description                                    |
-| ---------------------------------------- | ---------------------------------------------- |
-| `createBrowserHost(config?)`             | A host for the browser                         |
-| `mountPreview(element, container, host)` | Renders the screen at 800 × 480 in `container` |
-| `mountControls(container, host)`         | Draws STOP, ENTER, VOICE and the joystick      |
-| `DeviceControls`                         | The same controls as a React component         |
+| Export                                   | Description                                                                  |
+| ---------------------------------------- | ---------------------------------------------------------------------------- |
+| `createBrowserHost(config?)`             | A host for the browser (`PreviewHost`: `visible` and `language` can be set)  |
+| `mountPreview(element, container, host)` | Renders the screen at 800 × 480 in `container`, dimmed while hidden          |
+| `mountControls(container, host)`         | Draws STOP, ENTER, VOICE, the joystick, and the screen and language switches |
+| `DeviceControls`                         | The same controls as a React component                                       |
 
 ### `@nathacks/slashvibe-react/preview`
 
@@ -857,15 +1130,17 @@ your source folder once bundled.
 
 ### `@nathacks/slashvibe-react/build`
 
-| Export                 | Description                                                               |
-| ---------------------- | ------------------------------------------------------------------------- |
-| `buildPlugin(options)` | See [section 12](#12-building-the-plugin); returns `BuiltPlugin[]`        |
-| `ALL_TARGETS`          | Every supported platform                                                  |
-| `DEFAULT_FONTS`        | Geist and Geist Mono                                                      |
-| Types                  | `BuildOptions`, `BuiltPlugin`, `Engine`, `Target`, `FontSpec`, `Renderer` |
+| Export                     | Description                                                               |
+| -------------------------- | ------------------------------------------------------------------------- |
+| `buildPlugin(options)`     | See [section 12](#12-building-the-plugin); returns `BuiltPlugin[]`        |
+| `manifestConfig(settings)` | The manifest `config` for typed settings; throws on what the app rejects  |
+| `ALL_TARGETS`              | Every supported platform                                                  |
+| `DEFAULT_FONTS`            | Geist and Geist Mono                                                      |
+| Types                      | `BuildOptions`, `BuiltPlugin`, `Engine`, `Target`, `FontSpec`, `Renderer` |
 
 ### CLI
 
 ```sh
 slashvibe-react preview <entry.tsx> [--port 5173]
+slashvibe-react init <dir>
 ```

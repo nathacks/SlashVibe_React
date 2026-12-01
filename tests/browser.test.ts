@@ -4,7 +4,12 @@ import type { createBrowserHost as CreateBrowserHost } from '../src/runtime/brow
 // Bun has no DOM: the host only needs window events and document.title.
 const fakeWindow = new EventTarget();
 const fakeDocument = { title: '' };
-Object.assign(globalThis, { window: fakeWindow, document: fakeDocument });
+const fakeStorage = new Map<string, string>();
+const localStorage = {
+  getItem: (key: string) => fakeStorage.get(key) ?? null,
+  setItem: (key: string, value: string) => fakeStorage.set(key, value),
+};
+Object.assign(globalThis, { window: fakeWindow, document: fakeDocument, localStorage });
 
 let createBrowserHost: typeof CreateBrowserHost;
 
@@ -60,6 +65,26 @@ describe('createBrowserHost', () => {
 
     host.setBadge('');
     expect(fakeDocument.title).toBe('preview');
+  });
+
+  test('state survives a new host, like a reload; visible and language switch and notify', () => {
+    createBrowserHost().state.set('count', 4);
+    const host = createBrowserHost();
+
+    expect(host.state.get('count')).toBe(4);
+    expect(host.state.get('missing')).toBeUndefined();
+
+    let changes = 0;
+    host.visible.onChange(() => {
+      changes += 1;
+    });
+    host.visible.set(false);
+    host.visible.set(false);
+    host.language.set('zh-Hans');
+
+    expect(changes).toBe(1);
+    expect(host.visible.get()).toBe(false);
+    expect(host.language.get()).toBe('zh-Hans');
   });
 
   test('page.onMessage unsubscribes', () => {

@@ -64,6 +64,14 @@ checkout.
 
 ## Use it
 
+Start a new plugin with `bunx slashvibe-react init my-plugin`. Beyond keys,
+settings and the badge, the package has typed settings that write the manifest
+(`defineSettings`, `useSetting`), state saved across restarts
+(`usePersistentState`), `useVisible`, `useLanguage`/`useMessages`, `useMic`,
+`tone`, and ready-made `Menu`, `Confirm`, `OnScreenKeyboard`, `FocusGroup`,
+`ProgressBar`, `Spinner`, `StatusMessage` and `useToast`: see the
+[guide](docs/guide.md).
+
 **A screen** (`@nathacks/slashvibe-react`):
 
 ```tsx

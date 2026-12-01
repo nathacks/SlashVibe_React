@@ -4,9 +4,11 @@ import '@fontsource/geist-sans/600.css';
 import '@fontsource/geist-sans/700.css';
 import type { ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { LOGICAL_HEIGHT, LOGICAL_WIDTH, MIC_RATE, type SlashVibeHost, SPEAKER_RATE } from '../core/host';
+import { LOGICAL_HEIGHT, LOGICAL_WIDTH, MIC_FORMAT, MIC_RATE, type SlashVibeHost, SPEAKER_RATE } from '../core/host';
 import { type Key, KeyRouter } from '../core/keys';
-import { SlashVibeProvider } from '../react';
+import { createStateStore } from '../core/signal';
+import { createSimulatedServices, IDLE_MIC, type SimulatedHost } from '../core/simulated';
+import { SlashVibeProvider, useWatched, ViewScreen } from '../react';
 
 export { DeviceControls, mountControls } from './controls';
 
@@ -22,11 +24,26 @@ const KEYBOARD: Record<string, Key> = {
 
 const MIC_BUFFER_SIZE = 1024;
 
-export function createBrowserHost(config: Record<string, unknown> = {}): SlashVibeHost {
+const STATE_PREFIX = 'slashvibe-state:';
+
+export type PreviewHost = SimulatedHost;
+
+function readSaved(key: string): unknown {
+  const saved = localStorage.getItem(STATE_PREFIX + key);
+
+  return saved === null ? undefined : JSON.parse(saved);
+}
+
+export function createBrowserHost(config: Record<string, unknown> = {}): PreviewHost {
   const keys = new KeyRouter();
   const configListeners = new Set<(key: string) => void>();
   const pageListeners = new Set<(message: unknown) => void>();
   let speakerContext: AudioContext | null = null;
+
+  const services = createSimulatedServices(keys, {
+    warn: (message) => console.warn(`[warn] ${message}`),
+    onLinkSend: (message) => console.debug('link.send', message),
+  });
 
   // Every key is held like on the device: press, hold, release. The router repeats, not the keyboard.
   window.addEventListener('keydown', (event) => {
@@ -64,6 +81,14 @@ export function createBrowserHost(config: Record<string, unknown> = {}): SlashVi
       },
     },
 
+    // Kept across reloads, like the plugin's state.json across restarts.
+    state: createStateStore({
+      get: readSaved,
+      set: (key, value) => localStorage.setItem(STATE_PREFIX + key, JSON.stringify(value)),
+    }),
+
+    ...services,
+
     log: (message, level = 'info') => {
       console.log(`[${level}] ${message}`);
     },
@@ -98,7 +123,7 @@ export function createBrowserHost(config: Record<string, unknown> = {}): SlashVi
       source.start();
     },
 
-    listen(onFrame, onUnavailable) {
+    listen(onFrame, onUnavailable, origin = 'deviceMic') {
       let stopped = false;
       let cleanup = () => {};
 
@@ -115,13 +140,17 @@ export function createBrowserHost(config: Record<string, unknown> = {}): SlashVi
 
         processor.onaudioprocess = (event) => {
           const floats = event.inputBuffer.getChannelData(0);
-          onFrame(toPcm16(floats));
+          onFrame(toPcm16(floats), MIC_FORMAT);
         };
+
+        // The browser has one microphone: both origins listen to it.
+        services.mic.set({ subscribed: true, origin, format: MIC_FORMAT });
 
         input.connect(processor);
         processor.connect(micContext.destination);
 
         cleanup = () => {
+          services.mic.set(IDLE_MIC);
           processor.disconnect();
           input.disconnect();
           stopTracks(stream);
@@ -150,7 +179,34 @@ export function mountPreview(element: ReactNode, container: HTMLElement, host: S
   container.style.background = '#000';
   container.style.fontFamily = "'Geist Sans', sans-serif";
 
-  createRoot(container).render(<SlashVibeProvider host={host}>{element}</SlashVibeProvider>);
+  // A hidden screen stays drawn in the preview, dimmed, so the change shows.
+  const dim = () => {
+    container.style.opacity = host.visible.get() ? '1' : '0.3';
+  };
+  host.visible.onChange(dim);
+  dim();
+
+  createRoot(container).render(
+    <SlashVibeProvider host={host}>
+      {element}
+      <NativeView host={host} />
+    </SlashVibeProvider>,
+  );
+}
+
+function NativeView({ host }: { host: SlashVibeHost }) {
+  const tree = useWatched(host.view.tree);
+
+  if (!tree) {
+    return null;
+  }
+
+  // Over the React screen, which stays mounted under it, as in the plugin.
+  return (
+    <div style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%' }}>
+      <ViewScreen tree={tree} />
+    </div>
+  );
 }
 
 function toPcm16(floats: Float32Array): Uint8Array {
