@@ -35,15 +35,7 @@ Docker screens, against ~80 ms on the fallback.
 
 ## Install
 
-Published on GitHub Packages as `@nathacks/slashvibe-react`. Point the scope
-at the registry in your plugin's `.npmrc` (with a token that has
-`read:packages`), then add it:
-
-```sh
-# .npmrc
-@nathacks:registry=https://npm.pkg.github.com
-//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}
-```
+Published on npm as `@nathacks/slashvibe-react`:
 
 ```sh
 npm install react react-dom @nathacks/slashvibe-react
@@ -51,7 +43,7 @@ npm install react react-dom @nathacks/slashvibe-react
 bun add react react-dom @nathacks/slashvibe-react
 ```
 
-npm and Bun read the same `.npmrc`. The package installs with either; the
+The package installs with npm or Bun; the
 build, the preview server and the `slashvibe-react` CLI run on
 [Bun](https://bun.sh) (they use `Bun.build` and `Bun.serve`), so install Bun
 even if your project uses npm. Screens, tests and `runPlugin` need only Node.js

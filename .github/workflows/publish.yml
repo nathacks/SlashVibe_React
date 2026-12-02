@@ -9,7 +9,7 @@ on:
 
 permissions:
   contents: read
-  packages: write
+  id-token: write
 
 jobs:
   publish:
@@ -35,8 +35,13 @@ jobs:
 
       - run: bun run build
 
-      - name: Publish to GitHub Packages
-        run: bun publish
-        env:
-          NPM_CONFIG_REGISTRY: https://npm.pkg.github.com
-          NPM_CONFIG_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # bun publish cannot do npm trusted publishing (OIDC): npm 11.5.1+ is required.
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+
+      - run: npm install -g npm@latest
+
+      - name: Publish to npm
+        run: npm publish --provenance

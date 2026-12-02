@@ -61,9 +61,6 @@ function templates(name: string): Record<string, string> {
     'manifest.json': json(manifest),
     'tsconfig.json': json(tsconfig),
     '.gitignore': 'node_modules\ndist\n.slashvibe-preview\n',
-    // npm and Bun expand ${GITHUB_TOKEN} themselves when they read the file: it is not a template placeholder.
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: see above
-    '.npmrc': '@nathacks:registry=https://npm.pkg.github.com\n//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}\n',
 
     'src/settings.ts': `import { defineSettings } from '@nathacks/slashvibe-react';
 

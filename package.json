@@ -3,8 +3,12 @@
   "version": "0.5.0",
   "description": "Write SlashVibe device screens in React: hooks for keys and settings, a renderer that turns React into device frames, a browser preview, and a build that outputs an importable plugin.",
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nathacks/SlashVibe_React.git"
+  },
   "publishConfig": {
-    "registry": "https://npm.pkg.github.com"
+    "access": "public"
   },
   "bin": {
     "slashvibe-react": "./dist/tooling/cli.js"

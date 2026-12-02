@@ -63,21 +63,14 @@ bunx slashvibe-react init my-plugin
 ```
 
 `init` writes a project into an empty folder: `manifest.json`, typed settings
-(`src/settings.ts`), a screen, the plugin entry, a build script, a test and the
-`.npmrc`, then prints the commands that install the packages. The manifest id
+(`src/settings.ts`), a screen, the plugin entry, a build script and a test,
+then prints the commands that install the packages. The manifest id
 starts as `com.example.<name>`: change it to a domain you own before you
 release, it can never change after.
 
 ### Install
 
-The package is on GitHub Packages. Point the scope at the registry with a token
-that has `read:packages`:
-
-```sh
-# .npmrc
-@nathacks:registry=https://npm.pkg.github.com
-//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}
-```
+The package is on npm:
 
 ```sh
 bun add react react-dom @nathacks/slashvibe-react
