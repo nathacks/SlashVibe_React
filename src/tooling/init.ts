@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-function pluginName(dir: string): string {
+export function pluginName(dir: string): string {
   // The name becomes part of the manifest id and the setting keys: only the characters the app accepts there.
   const name = path
     .basename(path.resolve(dir))
@@ -20,22 +20,22 @@ function json(value: unknown): string {
   return `${JSON.stringify(value, null, 2)}\n`;
 }
 
-function templates(name: string): Record<string, string> {
+function templates(name: string, id: string): Record<string, string> {
   const packageJson = {
     name,
     private: true,
     type: 'module',
     scripts: {
       preview: 'slashvibe-react preview src/Screen.tsx',
-      build: 'bun scripts/build.ts',
-      package: 'bun scripts/build.ts --zip',
+      build: 'slashvibe-react build --engine bun',
+      package: 'slashvibe-react build --engine bun --zip',
       test: 'bun test',
       typecheck: 'tsc',
     },
   };
 
   const manifest = {
-    id: `com.example.${name}`,
+    id,
     displayName: name,
     entry: 'main.js',
     version: '0.1.0',
@@ -53,7 +53,7 @@ function templates(name: string): Record<string, string> {
       skipLibCheck: true,
       types: ['bun'],
     },
-    include: ['src', 'scripts', 'tests'],
+    include: ['src', 'tests'],
   };
 
   return {
@@ -96,23 +96,6 @@ import Screen from './Screen';
 runPlugin(() => ({ element: <Screen /> }), { fps: 15 });
 `,
 
-    'scripts/build.ts': `import { buildPlugin } from '@nathacks/slashvibe-react/build';
-import { settings } from '../src/settings';
-
-const plugins = await buildPlugin({
-  name: '${name}',
-  entry: 'src/plugin.tsx',
-  manifest: 'manifest.json',
-  settings,
-  engine: 'bun',
-  zip: process.argv.includes('--zip'),
-});
-
-for (const plugin of plugins) {
-  console.log(\`built \${plugin.dir}\${plugin.zip ? \` and \${plugin.zip}\` : ''}\`);
-}
-`,
-
     'tests/Screen.test.tsx': `import { expect, test } from 'bun:test';
 import { renderHeadless } from '@nathacks/slashvibe-react/dev';
 import Screen from '../src/Screen';
@@ -129,14 +112,19 @@ test('shows the greeting', async () => {
   };
 }
 
-export function initPlugin(dir: string): string[] {
+export interface InitOptions {
+  id?: string;
+}
+
+export function initPlugin(dir: string, options: InitOptions = {}): string[] {
   const root = path.resolve(dir);
 
   if (existsSync(root) && readdirSync(root).length > 0) {
     throw new Error(`slashvibe-react: ${root} is not empty`);
   }
 
-  const files = templates(pluginName(dir));
+  const name = pluginName(dir);
+  const files = templates(name, options.id ?? `com.example.${name}`);
 
   for (const [file, content] of Object.entries(files)) {
     const target = path.join(root, file);

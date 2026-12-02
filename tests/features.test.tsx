@@ -396,6 +396,10 @@ describe('tooling', () => {
     expect(manifest.id).toBe('com.example.my-plugin');
     expect(readFileSync(path.join(target, 'src/settings.ts'), 'utf8')).toContain("'my-plugin.greeting'");
 
+    const owned = path.join(dir, 'owned');
+    initPlugin(owned, { id: 'com.acme.owned' });
+    expect(JSON.parse(readFileSync(path.join(owned, 'manifest.json'), 'utf8')).id).toBe('com.acme.owned');
+
     writeFileSync(path.join(dir, 'used.txt'), '');
     expect(() => initPlugin(dir)).toThrow('not empty');
   });

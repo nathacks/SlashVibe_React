@@ -14,7 +14,7 @@ const entrypoints = [
   source('tooling/build.ts'),
   source('tooling/dev.ts'),
   source('tooling/preview.ts'),
-  source('tooling/cli.ts'),
+  source('tooling/cli/index.ts'),
 ];
 
 rmSync(outdir, { recursive: true, force: true });
@@ -25,6 +25,8 @@ const result = await Bun.build({
   target: 'node',
   format: 'esm',
   splitting: true,
+  // One level deep like tooling/: shared code moved into a chunk keeps its `../render/...` paths from import.meta.url.
+  naming: { entry: '[dir]/[name].[ext]', chunk: 'chunks/[name]-[hash].[ext]' },
   packages: 'external',
   // Bun inlines the NODE_ENV of the shell that builds: built under production, the CLI's restart check became
   // `if (true)` and the CLI restarted itself forever. It is the user's NODE_ENV, read when the code runs.

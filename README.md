@@ -44,7 +44,8 @@ bun add react react-dom @nathacks/slashvibe-react
 npm install react react-dom @nathacks/slashvibe-react
 ```
 
-Or start from a template with `bunx slashvibe-react init my-plugin`.
+Or start from a template with `bunx @nathacks/slashvibe-react init my-plugin`
+(without a folder, it asks for the folder and the manifest id; `--id com.you.my-plugin` sets the id).
 
 The build, the preview server and the `slashvibe-react` CLI run on
 [Bun](https://bun.sh) (they use `Bun.build` and `Bun.serve`), so install Bun
@@ -58,7 +59,7 @@ checkout.
 
 ## Use it
 
-Start a new plugin with `bunx slashvibe-react init my-plugin`. Beyond keys,
+Start a new plugin with `bunx @nathacks/slashvibe-react init my-plugin`. Beyond keys,
 settings and the badge, the package has typed settings that write the manifest
 (`defineSettings`, `useSetting`), state saved across restarts
 (`usePersistentState`), `useVisible`, `useLanguage`/`useMessages`, `useMic`,
@@ -125,7 +126,16 @@ Keyboard: `1` `2` `3` = KEY1–KEY3 (hold works), arrows = joystick. The CLI als
 device's buttons under the screen (STOP, ENTER, VOICE, joystick), clickable; `mountControls(container, host)` does it in your own page. The speaker
 plays through Web Audio, `host.listen` uses the browser microphone.
 
-**The build** (`@nathacks/slashvibe-react/build`, run with Bun):
+**The build**, from the CLI (run `slashvibe-react build --help` for every option):
+
+```sh
+bunx slashvibe-react build                       # src/plugin.tsx, manifest.json, settings from src/settings.ts
+bunx slashvibe-react build --engine bun --zip
+bunx slashvibe-react build --target darwin-arm64 linux-arm64
+```
+
+The folder name comes from `package.json` (`--name` to change it). Custom fonts
+and the page need the API (`@nathacks/slashvibe-react/build`, run with Bun):
 
 ```ts
 import { buildPlugin } from '@nathacks/slashvibe-react/build';
