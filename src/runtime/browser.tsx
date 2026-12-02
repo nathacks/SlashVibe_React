@@ -53,14 +53,24 @@ export function createBrowserHost(config: Record<string, unknown> = {}): Preview
     }
 
     event.preventDefault();
-    keys.press(key);
+
+    if (key.startsWith('KEY')) {
+      keys.press(key);
+    } else {
+      keys.moveJoystick(key);
+    }
   });
 
   window.addEventListener('keyup', (event) => {
     const key = KEYBOARD[event.code];
+    if (!key) {
+      return;
+    }
 
-    if (key) {
+    if (key.startsWith('KEY')) {
       keys.release(key);
+    } else if (keys.joystick === key) {
+      keys.moveJoystick(null);
     }
   });
 

@@ -51,6 +51,11 @@ function simulatedInput(keys: KeyRouter, listTakesArrows: () => boolean): SlashV
       return;
     }
 
+    // Sliding from one direction to the next, the device reports the new one without passing through center.
+    if (!pressed && keys.joystick && keys.joystick !== key) {
+      return;
+    }
+
     const direction = pressed ? (key.toLowerCase() as JoystickEvent['direction']) : 'center';
     emit(joystick, { direction, ...stamp });
 

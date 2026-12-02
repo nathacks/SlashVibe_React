@@ -96,56 +96,63 @@ describe('createBrowserHost', () => {
   });
 });
 
-describe('joystick tilt', () => {
-  test('straight, diagonal at the same distance, opposite arrows cancel', async () => {
+describe('joystick', () => {
+  test('the knob tilts the full travel toward the held direction', async () => {
     const { tiltFor } = await import('../src/runtime/controls');
 
-    expect(tiltFor([])).toEqual({ x: 0, y: 0 });
-    expect(tiltFor(['ArrowUp'])).toEqual({ x: 0, y: -14 });
-
-    const diagonal = tiltFor(['ArrowUp', 'ArrowRight']);
-    expect(diagonal.x).toBeCloseTo(9.9, 1);
-    expect(diagonal.y).toBeCloseTo(-9.9, 1);
-
-    expect(tiltFor(['ArrowLeft', 'ArrowRight'])).toEqual({ x: 0, y: 0 });
-  });
-});
-
-describe('joystick drag', () => {
-  test('clicks once at the edge, re-arms near the center, clamps the knob', async () => {
-    const { dragStep } = await import('../src/runtime/controls');
-
-    const small = dragStep(3, 0, []);
-    expect(small.clicks).toEqual([]);
-    expect(small.tilt).toEqual({ x: 3, y: 0 });
-
-    const edge = dragStep(40, -5, []);
-    expect(edge.clicks).toEqual(['RIGHT']);
-    expect(edge.tilt.x).toBeCloseTo(13.9, 1);
-
-    const held = dragStep(45, 0, edge.fired);
-    expect(held.clicks).toEqual([]);
-
-    const between = dragStep(10, 0, held.fired);
-    expect(between.fired).toEqual(['RIGHT']);
-
-    const center = dragStep(2, 0, between.fired);
-    expect(center.fired).toEqual([]);
-
-    expect(dragStep(0, 30, []).clicks).toEqual(['DOWN']);
-    expect(dragStep(0, -30, []).clicks).toEqual(['UP']);
+    expect(tiltFor(null)).toEqual({ x: 0, y: 0 });
+    expect(tiltFor('UP').y).toBeCloseTo(-14, 5);
+    expect(tiltFor('RIGHT').x).toBeCloseTo(14, 5);
   });
 
-  test('a diagonal sends both directions, sliding into it sends only the new one', async () => {
-    const { dragStep } = await import('../src/runtime/controls');
+  test('a drag holds one direction like the device, never a diagonal', async () => {
+    const { joystickAt } = await import('../src/runtime/controls');
 
-    expect(dragStep(-30, -30, []).clicks).toEqual(['UP', 'LEFT']);
-    expect(dragStep(30, 30, []).clicks).toEqual(['DOWN', 'RIGHT']);
+    expect(joystickAt(3, 0, null)).toBeNull();
+    expect(joystickAt(40, -5, null)).toBe('RIGHT');
+    expect(joystickAt(0, -30, null)).toBe('UP');
+    expect(joystickAt(-30, 2, null)).toBe('LEFT');
+    expect(joystickAt(2, 30, null)).toBe('DOWN');
 
-    const up = dragStep(0, -30, []);
-    const upLeft = dragStep(-30, -30, up.fired);
-    expect(upLeft.clicks).toEqual(['LEFT']);
+    // Between half and full travel keeps what is held; near the center re-centers.
+    expect(joystickAt(10, 0, 'RIGHT')).toBe('RIGHT');
+    expect(joystickAt(10, 0, null)).toBeNull();
+    expect(joystickAt(2, 0, 'RIGHT')).toBeNull();
+  });
 
-    expect(dragStep(-30, -30, upLeft.fired).clicks).toEqual([]);
+  test('the direction sticks 15° past the sector border, so a 45° push does not flicker', async () => {
+    const { joystickAt } = await import('../src/runtime/controls');
+    const at = (degrees: number) => [
+      Math.cos((degrees * Math.PI) / 180) * 30,
+      Math.sin((degrees * Math.PI) / 180) * 30,
+    ];
+
+    const [x45, y45] = at(-45);
+    expect(joystickAt(x45, y45, 'UP')).toBe('UP');
+    expect(joystickAt(x45, y45, 'RIGHT')).toBe('RIGHT');
+
+    const [x55, y55] = at(-55);
+    expect(joystickAt(x55, y55, 'RIGHT')).toBe('RIGHT');
+
+    const [x65, y65] = at(-65);
+    expect(joystickAt(x65, y65, 'RIGHT')).toBe('UP');
+
+    // A fast spin skips sectors between two pointer moves: it lands on the nearest one.
+    const [x180, y180] = at(180);
+    expect(joystickAt(x180, y180, 'RIGHT')).toBe('LEFT');
+  });
+
+  test('moveJoystick holds one arrow and reports a slide without passing through center', async () => {
+    const host = createBrowserHost();
+    const seen: string[] = [];
+    host.input.onJoystick((event) => seen.push(event.direction ?? ''));
+
+    host.keys.moveJoystick('UP');
+    host.keys.moveJoystick('RIGHT');
+    host.keys.moveJoystick('RIGHT');
+    host.keys.moveJoystick(null);
+
+    expect(seen).toEqual(['up', 'right', 'center']);
+    expect(host.keys.joystick).toBeNull();
   });
 });

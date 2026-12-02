@@ -179,11 +179,9 @@ function createView(keys: KeyRouter, onModeChange: () => void) {
 function routeInput(keys: KeyRouter) {
   // A new generation voids every key the device reported before it: nothing may stay held.
   let generation: number | null = null;
-  let heldArrow: Key | null = null;
 
   const checkGeneration = (next: number) => {
     if (generation !== null && next !== generation) {
-      heldArrow = null;
       keys.reset();
     }
 
@@ -206,23 +204,11 @@ function routeInput(keys: KeyRouter) {
     checkGeneration(event.generation);
 
     if (event.reset) {
-      heldArrow = null;
       keys.reset();
       return;
     }
 
-    const arrow = DIRECTIONS[event.direction ?? ''] ?? null;
-    if (arrow === heldArrow) {
-      return;
-    }
-
-    if (heldArrow) {
-      keys.release(heldArrow);
-    }
-    heldArrow = arrow;
-    if (arrow) {
-      keys.press(arrow);
-    }
+    keys.moveJoystick(DIRECTIONS[event.direction ?? ''] ?? null);
   });
 }
 

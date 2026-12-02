@@ -37,6 +37,7 @@ export class KeyRouter {
   // Set by the host: a key it takes (the joystick moving a native list) reaches no layer.
   intercept: KeyInterceptor | null = null;
 
+  private stick: Key | null = null;
   private layers: Layer[] = [];
   private nextId = 1;
   private pressed = new Map<Key, PressedKey>();
@@ -147,6 +148,28 @@ export class KeyRouter {
     return true;
   }
 
+  get joystick(): Key | null {
+    return this.stick;
+  }
+
+  // The device's joystick reports one direction at a time, never a diagonal: a new one replaces the held one.
+  moveJoystick(direction: Key | null): void {
+    if (direction === this.stick) {
+      return;
+    }
+
+    const previous = this.stick;
+    this.stick = direction;
+
+    if (previous) {
+      this.release(previous);
+    }
+
+    if (direction) {
+      this.press(direction);
+    }
+  }
+
   click(key: Key): boolean {
     if (this.intercept?.(key, true)) {
       return false;
@@ -180,6 +203,7 @@ export class KeyRouter {
     }
 
     this.pressed.clear();
+    this.stick = null;
   }
 
   private findBinding(key: Key): Binding | null {

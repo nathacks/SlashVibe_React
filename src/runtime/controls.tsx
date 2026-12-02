@@ -56,12 +56,18 @@ const ARROW_STYLE: CSSProperties = {
 
 const KNOB_TRAVEL = 14;
 
-const ARROW_DIRECTION: Record<string, { x: number; y: number }> = {
-  ArrowUp: { x: 0, y: -1 },
-  ArrowDown: { x: 0, y: 1 },
-  ArrowLeft: { x: -1, y: 0 },
-  ArrowRight: { x: 1, y: 0 },
+// Screen angles (y points down), in the order of the four 90° sectors from 0.
+const SECTORS: Key[] = ['RIGHT', 'DOWN', 'LEFT', 'UP'];
+
+const DIRECTION_ANGLE: Record<string, number> = {
+  RIGHT: 0,
+  DOWN: Math.PI / 2,
+  LEFT: Math.PI,
+  UP: -Math.PI / 2,
 };
+
+// 15° past the sector border before the direction changes: a push on the 45° line does not flicker between two.
+const SECTOR_STICKINESS = Math.PI / 12;
 
 const STOP_ICON = (
   <svg aria-hidden="true" width="44" height="44" viewBox="0 0 44 44" fill="none" stroke="#e05545" strokeWidth="4">
@@ -216,70 +222,78 @@ function KeyButton({ keys, keyName, label, icon }: KeyButtonProps) {
   );
 }
 
-export function tiltFor(heldArrows: string[]) {
-  let x = 0;
-  let y = 0;
-
-  for (const code of heldArrows) {
-    x += ARROW_DIRECTION[code].x;
-    y += ARROW_DIRECTION[code].y;
+export function tiltFor(direction: Key | null) {
+  if (!direction) {
+    return { x: 0, y: 0 };
   }
 
-  // A diagonal goes as far as a straight push, like a round joystick gate.
-  const length = Math.hypot(x, y) || 1;
+  const angle = DIRECTION_ANGLE[direction];
 
-  return { x: (x / length) * KNOB_TRAVEL, y: (y / length) * KNOB_TRAVEL };
+  return { x: Math.cos(angle) * KNOB_TRAVEL, y: Math.sin(angle) * KNOB_TRAVEL };
 }
 
-// sin(22.5°): splits the gate into 8 sectors, so a diagonal push holds both of its directions.
-const DIAGONAL_RATIO = Math.sin(Math.PI / 8);
-
-const NO_DIRECTIONS: Key[] = [];
-
-export interface DragStep {
-  tilt: { x: number; y: number };
-  clicks: Key[];
-  fired: Key[];
+function angleBetween(first: number, second: number) {
+  return Math.abs(Math.atan2(Math.sin(first - second), Math.cos(first - second)));
 }
 
-export function dragStep(offsetX: number, offsetY: number, fired: Key[]): DragStep {
+function nearestDirection(angle: number): Key {
+  const quarter = Math.round(angle / (Math.PI / 2));
+
+  return SECTORS[((quarter % 4) + 4) % 4];
+}
+
+export function joystickAt(offsetX: number, offsetY: number, current: Key | null): Key | null {
   const distance = Math.hypot(offsetX, offsetY);
-  const scale = distance > KNOB_TRAVEL ? KNOB_TRAVEL / distance : 1;
-  const tilt = { x: offsetX * scale, y: offsetY * scale };
 
-  // Back near the center re-arms the joystick; half the travel avoids a double click from jitter at the edge.
+  // Back near the center re-centers; between half and full travel keeps the direction, so jitter at the edge cannot click twice.
   if (distance < KNOB_TRAVEL / 2) {
-    return { tilt, clicks: NO_DIRECTIONS, fired: NO_DIRECTIONS };
+    return null;
   }
 
   if (distance < KNOB_TRAVEL) {
-    return { tilt, clicks: NO_DIRECTIONS, fired };
+    return current;
   }
 
-  const directions = directionsAt(offsetX, offsetY, distance);
-  const clicks = directions.filter((direction) => !fired.includes(direction));
+  const angle = Math.atan2(offsetY, offsetX);
+  const fromCurrent = current ? angleBetween(angle, DIRECTION_ANGLE[current]) : Math.PI;
 
-  return { tilt, clicks, fired: directions };
+  if (fromCurrent < Math.PI / 4 + SECTOR_STICKINESS) {
+    return current;
+  }
+
+  return nearestDirection(angle);
 }
 
-function directionsAt(offsetX: number, offsetY: number, distance: number): Key[] {
-  const directions: Key[] = [];
-  const threshold = distance * DIAGONAL_RATIO;
+function clampTilt(offsetX: number, offsetY: number) {
+  const distance = Math.hypot(offsetX, offsetY);
+  const scale = distance > KNOB_TRAVEL ? KNOB_TRAVEL / distance : 1;
 
-  if (Math.abs(offsetY) >= threshold) {
-    directions.push(offsetY > 0 ? 'DOWN' : 'UP');
-  }
+  return { x: offsetX * scale, y: offsetY * scale };
+}
 
-  if (Math.abs(offsetX) >= threshold) {
-    directions.push(offsetX > 0 ? 'RIGHT' : 'LEFT');
-  }
+function useJoystickDirection(keys: KeyRouter) {
+  const [direction, setDirection] = useState(keys.joystick);
 
-  return directions;
+  useEffect(() => {
+    const sync = () => {
+      setDirection(keys.joystick);
+    };
+
+    // reset() on blur moves the joystick back to center without an input event.
+    window.addEventListener('blur', sync);
+    const stop = keys.onInput(sync);
+
+    return () => {
+      window.removeEventListener('blur', sync);
+      stop();
+    };
+  }, [keys]);
+
+  return direction;
 }
 
 function useKnobDrag(keys: KeyRouter) {
   const [dragTilt, setDragTilt] = useState<{ x: number; y: number } | null>(null);
-  const fired = useRef<Key[]>(NO_DIRECTIONS);
   const dragging = useRef(false);
 
   const follow = (event: PointerEvent<HTMLDivElement>) => {
@@ -287,24 +301,14 @@ function useKnobDrag(keys: KeyRouter) {
     const offsetX = event.clientX - (ring.left + ring.width / 2);
     const offsetY = event.clientY - (ring.top + ring.height / 2);
 
-    const step = dragStep(offsetX, offsetY, fired.current);
-    const released = fired.current.filter((direction) => !step.fired.includes(direction));
-    fired.current = step.fired;
-    setDragTilt(step.tilt);
-
-    // A direction stays held while the knob stays at the edge, so hold and repeat work as with the stick.
-    for (const direction of released) {
-      keys.release(direction);
-    }
-    for (const direction of step.clicks) {
-      keys.press(direction);
-    }
+    setDragTilt(clampTilt(offsetX, offsetY));
+    keys.moveJoystick(joystickAt(offsetX, offsetY, keys.joystick));
   };
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     dragging.current = true;
-    follow(event);
     event.currentTarget.setPointerCapture(event.pointerId);
+    follow(event);
   };
 
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
@@ -314,55 +318,18 @@ function useKnobDrag(keys: KeyRouter) {
   };
 
   const release = () => {
-    for (const direction of fired.current) {
-      keys.release(direction);
-    }
-
     dragging.current = false;
-    fired.current = NO_DIRECTIONS;
     setDragTilt(null);
+    keys.moveJoystick(null);
   };
 
   return { dragTilt, handlers: { onPointerDown, onPointerMove, onPointerUp: release, onPointerCancel: release } };
 }
 
-function useArrowTilt() {
-  const [heldArrows, setHeldArrows] = useState<string[]>([]);
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (ARROW_DIRECTION[event.code]) {
-        setHeldArrows((held) => (held.includes(event.code) ? held : [...held, event.code]));
-      }
-    };
-
-    const onKeyUp = (event: KeyboardEvent) => {
-      setHeldArrows((held) => held.filter((code) => code !== event.code));
-    };
-
-    // A key released while the tab is in the background never sends its keyup.
-    const onBlur = () => {
-      setHeldArrows([]);
-    };
-
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
-    window.addEventListener('blur', onBlur);
-
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
-      window.removeEventListener('blur', onBlur);
-    };
-  }, []);
-
-  return tiltFor(heldArrows);
-}
-
 function Joystick({ keys }: ControlsProps) {
-  const arrowTilt = useArrowTilt();
+  const direction = useJoystickDirection(keys);
   const { dragTilt, handlers } = useKnobDrag(keys);
-  const tilt = dragTilt ?? arrowTilt;
+  const tilt = dragTilt ?? tiltFor(direction);
 
   const arrow = (keyName: Key, label: string, symbol: string, position: CSSProperties) => (
     <button
@@ -371,13 +338,13 @@ function Joystick({ keys }: ControlsProps) {
       style={{ ...ARROW_STYLE, ...position }}
       onPointerDown={(event) => {
         event.currentTarget.setPointerCapture(event.pointerId);
-        keys.press(keyName);
+        keys.moveJoystick(keyName);
       }}
       onPointerUp={() => {
-        keys.release(keyName);
+        keys.moveJoystick(null);
       }}
       onPointerCancel={() => {
-        keys.release(keyName);
+        keys.moveJoystick(null);
       }}
     >
       {symbol}
