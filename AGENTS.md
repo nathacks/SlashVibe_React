@@ -1,8 +1,10 @@
 # Agent instructions for slashvibe-react
 
-This package turns React into SlashVibe device frames and builds plugins. Its
-consumers install the packed tarball, so a change only reaches them after
-`bun run pack` here and a re-install there (`bun run update-layer` in Docker Guard).
+This package turns React into SlashVibe device frames and builds plugins. It is
+published on npm as `@nathacks/slashvibe-react` by the Publish workflow when a
+`v*` tag on `main` is pushed (trusted publishing, no token). To try a change in a
+consumer before a release, `bun run pack` here and re-install the tarball there
+(`bun run update-layer` in Docker Guard).
 
 - Keep React, react-dom and `slashvibe` as peer dependencies. A second React copy breaks hooks; `slashvibe` is a local `file:` package that Bun cannot resolve transitively.
 - `render/`, `core/` and `react/` end up in plugin bundles: no `node:fs`, no `createRequire` there. File access belongs in `runtime/assets.ts` (reads `assets/`) and `tooling/` (build and test time).

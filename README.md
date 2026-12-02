@@ -35,16 +35,18 @@ Docker screens, against ~80 ms on the fallback.
 
 ## Install
 
-Published on npm as `@nathacks/slashvibe-react`:
+On [npm](https://www.npmjs.com/package/@nathacks/slashvibe-react), no token
+or `.npmrc` needed:
 
 ```sh
-npm install react react-dom @nathacks/slashvibe-react
-# or
 bun add react react-dom @nathacks/slashvibe-react
+# or
+npm install react react-dom @nathacks/slashvibe-react
 ```
 
-The package installs with npm or Bun; the
-build, the preview server and the `slashvibe-react` CLI run on
+Or start from a template with `bunx slashvibe-react init my-plugin`.
+
+The build, the preview server and the `slashvibe-react` CLI run on
 [Bun](https://bun.sh) (they use `Bun.build` and `Bun.serve`), so install Bun
 even if your project uses npm. Screens, tests and `runPlugin` need only Node.js
 22.4+ or Bun.
@@ -217,8 +219,12 @@ bun test            # Bun and fallback pipelines, and plugin builds (downloads n
 bun run test:node   # the sharp pipeline, on Node
 bun run typecheck
 bun run bench       # frame cost on Bun; bench:node on Node
-bun run pack        # slashvibe-react.tgz
+bun run pack        # slashvibe-react.tgz, to try a change in a plugin before a release
 ```
+
+To release, bump the version (`[Release] Update version to X.Y.Z`), push it to
+`main`, then push the `vX.Y.Z` tag: the Publish workflow publishes it to npm
+through trusted publishing, with provenance. No npm token is stored.
 
 `npm run <script>` works the same (`npm run build`, `npm test`, `npm run test:node`…):
 the scripts call Bun themselves, so Bun must be installed either way.

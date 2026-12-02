@@ -70,7 +70,7 @@ release, it can never change after.
 
 ### Install
 
-The package is on npm:
+The package is on npm, no token or `.npmrc` needed:
 
 ```sh
 bun add react react-dom @nathacks/slashvibe-react

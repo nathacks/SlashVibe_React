@@ -32,7 +32,6 @@ if (command === 'init') {
       '',
       'next:',
       `  cd ${target}`,
-      '  export GITHUB_TOKEN=<a token with read:packages>',
       '  bun add react react-dom @nathacks/slashvibe-react',
       '  bun add slashvibe@file:<your SlashVibe_APP checkout>/sdk/node',
       '  bun add -d typescript @types/bun @types/react',
