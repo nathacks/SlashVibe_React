@@ -1,12 +1,9 @@
 name: CI
-# Without it a push shows the commit message, the same title as the release it publishes.
-run-name: "CI · ${{ github.event.pull_request.title || github.ref_name }}"
+run-name: "CI · ${{ github.event.pull_request.title }}"
 
 on:
   pull_request:
     branches: [develop, main]
-  push:
-    branches: [develop]
 
 permissions:
   contents: read
@@ -31,7 +28,7 @@ jobs:
   # Rulesets cannot filter the source branch of a pull request: main takes releases and hotfixes only.
   source:
     name: source
-    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    if: github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - name: main only takes develop or hotfix/*
