@@ -62,14 +62,14 @@ function templates(name: string, id: string): Record<string, string> {
     'tsconfig.json': json(tsconfig),
     '.gitignore': 'node_modules\ndist\n.slashvibe-preview\n',
 
-    'src/settings.ts': `import { defineSettings } from '@nathacks/slashvibe-react';
+    'src/settings.ts': `import { defineSettings } from 'slashvibe-react';
 
 export const settings = defineSettings({
   '${name}.greeting': { title: 'Greeting', type: 'string', defaultValue: 'Hello' },
 });
 `,
 
-    'src/Screen.tsx': `import { Box, Text, useKeys, usePersistentState, useSetting } from '@nathacks/slashvibe-react';
+    'src/Screen.tsx': `import { Box, Text, useKeys, usePersistentState, useSetting } from 'slashvibe-react';
 import { settings } from './settings';
 
 export default function Screen() {
@@ -90,14 +90,14 @@ export default function Screen() {
 }
 `,
 
-    'src/plugin.tsx': `import { runPlugin } from '@nathacks/slashvibe-react/node';
+    'src/plugin.tsx': `import { runPlugin } from 'slashvibe-react/node';
 import Screen from './Screen';
 
 runPlugin(() => ({ element: <Screen /> }), { fps: 15 });
 `,
 
     'tests/Screen.test.tsx': `import { expect, test } from 'bun:test';
-import { renderHeadless } from '@nathacks/slashvibe-react/dev';
+import { renderHeadless } from 'slashvibe-react/dev';
 import Screen from '../src/Screen';
 
 test('shows the greeting', async () => {

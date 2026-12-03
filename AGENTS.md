@@ -1,7 +1,7 @@
 # Agent instructions for slashvibe-react
 
 This package turns React into SlashVibe device frames and builds plugins. It is
-published on npm as `@nathacks/slashvibe-react` by the Publish workflow when a
+published on npm as `slashvibe-react` by the Publish workflow when a
 `v*` tag on `main` is pushed (trusted publishing, no token). To try a change in a
 consumer before a release, `bun run pack` here and re-install the tarball there
 (`bun run update-layer` in Docker Guard).

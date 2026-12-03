@@ -86,7 +86,7 @@ function printNextSteps(dir: string, files: string[], id: string): void {
     '',
     'next:',
     `  cd ${dir}`,
-    '  bun add react react-dom @nathacks/slashvibe-react',
+    '  bun add react react-dom slashvibe-react',
     '  bun add slashvibe@file:<your SlashVibe_APP checkout>/sdk/node',
     '  bun add -d typescript @types/bun @types/react',
     '  bun run preview',

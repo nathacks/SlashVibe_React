@@ -35,16 +35,16 @@ Docker screens, against ~80 ms on the fallback.
 
 ## Install
 
-On [npm](https://www.npmjs.com/package/@nathacks/slashvibe-react), no token
+On [npm](https://www.npmjs.com/package/slashvibe-react), no token
 or `.npmrc` needed:
 
 ```sh
-bun add react react-dom @nathacks/slashvibe-react
+bun add react react-dom slashvibe-react
 # or
-npm install react react-dom @nathacks/slashvibe-react
+npm install react react-dom slashvibe-react
 ```
 
-Or start from a template with `bunx @nathacks/slashvibe-react init my-plugin`
+Or start from a template with `bunx slashvibe-react init my-plugin`
 (without a folder, it asks for the folder and the manifest id; `--id com.you.my-plugin` sets the id).
 
 The build, the preview server and the `slashvibe-react` CLI run on
@@ -59,7 +59,7 @@ checkout.
 
 ## Use it
 
-Start a new plugin with `bunx @nathacks/slashvibe-react init my-plugin`. Beyond keys,
+Start a new plugin with `bunx slashvibe-react init my-plugin`. Beyond keys,
 settings and the badge, the package has typed settings that write the manifest
 (`defineSettings`, `useSetting`), state saved across restarts
 (`usePersistentState`), `useVisible`, `useLanguage`/`useMessages`, `useMic`,
@@ -67,10 +67,10 @@ settings and the badge, the package has typed settings that write the manifest
 `ProgressBar`, `Spinner`, `StatusMessage` and `useToast`: see the
 [guide](docs/guide.md).
 
-**A screen** (`@nathacks/slashvibe-react`):
+**A screen** (`slashvibe-react`):
 
 ```tsx
-import { Box, Text, useKeys, useConfig, useBadge } from '@nathacks/slashvibe-react';
+import { Box, Text, useKeys, useConfig, useBadge } from 'slashvibe-react';
 
 export function Counter() {
   const [n, setN] = useState(0);
@@ -97,17 +97,17 @@ export function Counter() {
 }
 ```
 
-**The plugin entry** (`@nathacks/slashvibe-react/node`):
+**The plugin entry** (`slashvibe-react/node`):
 
 ```tsx
-import { runPlugin } from '@nathacks/slashvibe-react/node';
+import { runPlugin } from 'slashvibe-react/node';
 runPlugin((host) => ({ element: <Counter />, stop: () => {} }), { fps: 15 });
 ```
 
-**The browser preview** (`@nathacks/slashvibe-react/browser`), with Vite:
+**The browser preview** (`slashvibe-react/browser`), with Vite:
 
 ```tsx
-import { createBrowserHost, mountPreview } from '@nathacks/slashvibe-react/browser';
+import { createBrowserHost, mountPreview } from 'slashvibe-react/browser';
 const host = createBrowserHost({ 'my.setting': 3 });
 mountPreview(<Counter />, document.getElementById('device')!, host);
 ```
@@ -120,7 +120,7 @@ bunx slashvibe-react preview src/Counter.tsx --port 5173
 npx slashvibe-react preview src/Counter.tsx --port 5173
 ```
 
-or `startPreview({ entry, port, config })` from `@nathacks/slashvibe-react/preview`.
+or `startPreview({ entry, port, config })` from `slashvibe-react/preview`.
 
 Keyboard: `1` `2` `3` = KEY1–KEY3 (hold works), arrows = joystick. The CLI also draws the
 device's buttons under the screen (STOP, ENTER, VOICE, joystick), clickable; `mountControls(container, host)` does it in your own page. The speaker
@@ -135,10 +135,10 @@ bunx slashvibe-react build --target darwin-arm64 linux-arm64
 ```
 
 The folder name comes from `package.json` (`--name` to change it). Custom fonts
-and the page need the API (`@nathacks/slashvibe-react/build`, run with Bun):
+and the page need the API (`slashvibe-react/build`, run with Bun):
 
 ```ts
-import { buildPlugin } from '@nathacks/slashvibe-react/build';
+import { buildPlugin } from 'slashvibe-react/build';
 await buildPlugin({
   name: 'my-plugin',
   entry: 'src/plugin.tsx',
@@ -172,10 +172,10 @@ choice is made at build time, like the engine: `runPlugin` reads it from the
 build, nothing to pass at runtime. For tests and snapshots of such a plugin,
 pass the same choice to `renderHeadless(element, host, { renderer: 'reconciler' })`.
 
-**Tests and snapshots** (`@nathacks/slashvibe-react/dev`):
+**Tests and snapshots** (`slashvibe-react/dev`):
 
 ```tsx
-import { createHeadlessHost, initRasterForDev, renderHeadless } from '@nathacks/slashvibe-react/dev';
+import { createHeadlessHost, initRasterForDev, renderHeadless } from 'slashvibe-react/dev';
 await initRasterForDev(); // the native pipeline; initRasterForDev(DEFAULT_FONTS, 'wasm') for the fallback
 const host = createHeadlessHost();
 const screen = renderHeadless(<Counter />, host);

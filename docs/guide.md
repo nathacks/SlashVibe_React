@@ -1,7 +1,7 @@
 # slashvibe-react guide
 
 How to write, preview, test, build and ship a SlashVibe device plugin with
-`@nathacks/slashvibe-react`. The [README](../README.md) is the short version;
+`slashvibe-react`. The [README](../README.md) is the short version;
 this guide covers every part of the package.
 
 - [1. How it works](#1-how-it-works)
@@ -45,14 +45,14 @@ your React tree
 
 The package has one entry point per place:
 
-| Import                              | Use it in                                       |
-| ----------------------------------- | ----------------------------------------------- |
-| `@nathacks/slashvibe-react`         | Screens: `Box`, `Text`, `useKeys`, `useConfig`… |
-| `@nathacks/slashvibe-react/node`    | The plugin entry: `runPlugin`                   |
-| `@nathacks/slashvibe-react/browser` | A browser preview page                          |
-| `@nathacks/slashvibe-react/preview` | Starting the preview server from a script       |
-| `@nathacks/slashvibe-react/dev`     | Tests and snapshots                             |
-| `@nathacks/slashvibe-react/build`   | The build script                                |
+| Import                    | Use it in                                       |
+| ------------------------- | ----------------------------------------------- |
+| `slashvibe-react`         | Screens: `Box`, `Text`, `useKeys`, `useConfig`… |
+| `slashvibe-react/node`    | The plugin entry: `runPlugin`                   |
+| `slashvibe-react/browser` | A browser preview page                          |
+| `slashvibe-react/preview` | Starting the preview server from a script       |
+| `slashvibe-react/dev`     | Tests and snapshots                             |
+| `slashvibe-react/build`   | The build script                                |
 
 ## 2. Quick start
 
@@ -73,9 +73,9 @@ release, it can never change after.
 The package is on npm, no token or `.npmrc` needed:
 
 ```sh
-bun add react react-dom @nathacks/slashvibe-react
+bun add react react-dom slashvibe-react
 # or
-npm install react react-dom @nathacks/slashvibe-react
+npm install react react-dom slashvibe-react
 ```
 
 Install [Bun](https://bun.sh) even if your project uses npm: the build, the
@@ -110,7 +110,7 @@ installed the plugin: settings and data are kept by `id`.
 
 ```tsx
 import { useState } from 'react';
-import { Box, Text, useBadge, useConfig, useKeys } from '@nathacks/slashvibe-react';
+import { Box, Text, useBadge, useConfig, useKeys } from 'slashvibe-react';
 
 export default function Counter() {
   const step = useConfig<number>('counter.step') ?? 1;
@@ -143,7 +143,7 @@ export default function Counter() {
 `src/plugin.tsx`, the entry the app runs:
 
 ```tsx
-import { runPlugin } from '@nathacks/slashvibe-react/node';
+import { runPlugin } from 'slashvibe-react/node';
 import Counter from './Counter';
 
 runPlugin(() => ({ element: <Counter /> }), { fps: 30 });
@@ -152,7 +152,7 @@ runPlugin(() => ({ element: <Counter /> }), { fps: 30 });
 `scripts/build.ts`:
 
 ```ts
-import { buildPlugin } from '@nathacks/slashvibe-react/build';
+import { buildPlugin } from 'slashvibe-react/build';
 
 await buildPlugin({
   name: 'counter',
@@ -251,7 +251,7 @@ the dev renderer:
 ```ts
 // scripts/fonts.ts
 import { createRequire } from 'node:module';
-import { DEFAULT_FONTS, type FontSpec } from '@nathacks/slashvibe-react/build';
+import { DEFAULT_FONTS, type FontSpec } from 'slashvibe-react/build';
 
 const require = createRequire(import.meta.url);
 
@@ -335,7 +335,7 @@ The same as `useKeys`, and it also returns the last press of `KEY1`–`KEY3`, so
 the screen can light the key the device took and fill a hold button:
 
 ```tsx
-import { KEY_GLYPHS, usePressedKeys } from '@nathacks/slashvibe-react';
+import { KEY_GLYPHS, usePressedKeys } from 'slashvibe-react';
 
 const pressed = usePressedKeys({
   KEY3: { onPress: stop, onHold: remove, holdMs: 1200 },
@@ -438,7 +438,7 @@ manifest's `config`:
 
 ```ts
 // src/settings.ts
-import { defineSettings } from '@nathacks/slashvibe-react';
+import { defineSettings } from 'slashvibe-react';
 
 export const settings = defineSettings({
   'counter.step': { title: 'Step', type: 'number', defaultValue: 1 },
@@ -659,7 +659,7 @@ to the console.
 ## 7. The plugin entry: `runPlugin`
 
 ```tsx
-import { runPlugin } from '@nathacks/slashvibe-react/node';
+import { runPlugin } from 'slashvibe-react/node';
 
 runPlugin(
   (host) => {
@@ -804,12 +804,12 @@ bunx slashvibe-react preview src/Counter.tsx --port 5173
 The entry default-exports the screen component. The CLI writes a
 `.slashvibe-preview/` folder in your project (git-ignored) and serves it with
 hot reload. From a script, use `startPreview({ entry, port, config })` from
-`@nathacks/slashvibe-react/preview`, where `config` gives the settings values.
+`slashvibe-react/preview`, where `config` gives the settings values.
 
 ### In your own page (Vite or any bundler)
 
 ```tsx
-import { createBrowserHost, mountControls, mountPreview } from '@nathacks/slashvibe-react/browser';
+import { createBrowserHost, mountControls, mountPreview } from 'slashvibe-react/browser';
 import { App } from './App';
 
 const host = createBrowserHost({ 'counter.step': 2 }); // settings values
@@ -836,12 +836,12 @@ switches the language (`useLanguage`). `createBrowserHost` returns them as
 
 ## 11. Tests and snapshots
 
-`@nathacks/slashvibe-react/dev` renders a screen headless, through the same
+`slashvibe-react/dev` renders a screen headless, through the same
 pipeline as the plugin.
 
 ```tsx
 import { beforeAll, expect, test } from 'bun:test';
-import { createHeadlessHost, initRasterForDev, renderHeadless } from '@nathacks/slashvibe-react/dev';
+import { createHeadlessHost, initRasterForDev, renderHeadless } from 'slashvibe-react/dev';
 import Counter from '../src/Counter';
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
@@ -893,7 +893,7 @@ Tips:
 folder, and optionally a zip:
 
 ```ts
-import { ALL_TARGETS, buildPlugin } from '@nathacks/slashvibe-react/build';
+import { ALL_TARGETS, buildPlugin } from 'slashvibe-react/build';
 
 const built = await buildPlugin({
   name: 'counter',
@@ -1009,7 +1009,7 @@ your source folder once bundled.
 
 ## 15. API reference
 
-### `@nathacks/slashvibe-react`
+### `slashvibe-react`
 
 | Export                                                                | Description                                                                                                     |
 | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
@@ -1088,14 +1088,14 @@ Every member of the app's library has its place in the host:
 | `link.send`, `link.onMessage`                        | `host.link`                                                       |
 | `log`                                                | `host.log`                                                        |
 
-### `@nathacks/slashvibe-react/node`
+### `slashvibe-react/node`
 
 | Export                       | Description                                                               |
 | ---------------------------- | ------------------------------------------------------------------------- |
 | `runPlugin(setup, options?)` | Runs the plugin, see [section 7](#7-the-plugin-entry-runplugin)           |
 | Types                        | `PluginApp` (`{ element, stop? }`), `RunOptions` (`{ fps?, assetsDir? }`) |
 
-### `@nathacks/slashvibe-react/browser`
+### `slashvibe-react/browser`
 
 | Export                                   | Description                                                                  |
 | ---------------------------------------- | ---------------------------------------------------------------------------- |
@@ -1104,13 +1104,13 @@ Every member of the app's library has its place in the host:
 | `mountControls(container, host)`         | Draws STOP, ENTER, VOICE, the joystick, and the screen and language switches |
 | `DeviceControls`                         | The same controls as a React component                                       |
 
-### `@nathacks/slashvibe-react/preview`
+### `slashvibe-react/preview`
 
 | Export                                    | Description                              |
 | ----------------------------------------- | ---------------------------------------- |
 | `startPreview({ entry, port?, config? })` | Serves the preview with hot reload (Bun) |
 
-### `@nathacks/slashvibe-react/dev`
+### `slashvibe-react/dev`
 
 | Export                                          | Description                                                                     |
 | ----------------------------------------------- | ------------------------------------------------------------------------------- |
@@ -1121,7 +1121,7 @@ Every member of the app's library has its place in the host:
 | `DEFAULT_FONTS`                                 | Geist and Geist Mono                                                            |
 | Types                                           | `FontSpec`, `Renderer`                                                          |
 
-### `@nathacks/slashvibe-react/build`
+### `slashvibe-react/build`
 
 | Export                     | Description                                                               |
 | -------------------------- | ------------------------------------------------------------------------- |

@@ -32,7 +32,7 @@ export async function startPreview(options: PreviewOptions) {
   fs.writeFileSync(
     path.join(directory, 'main.tsx'),
     [
-      `import { createBrowserHost, mountControls, mountPreview } from '@nathacks/slashvibe-react/browser';`,
+      `import { createBrowserHost, mountControls, mountPreview } from 'slashvibe-react/browser';`,
       `import Screen from '${importPath}';`,
       ``,
       `const host = createBrowserHost(${config});`,

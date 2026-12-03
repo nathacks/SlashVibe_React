@@ -1,5 +1,5 @@
-import { Box, Text, useKeys } from '@nathacks/slashvibe-react';
 import { useState } from 'react';
+import { Box, Text, useKeys } from 'slashvibe-react';
 
 export default function Counter() {
   const [count, setCount] = useState(0);
