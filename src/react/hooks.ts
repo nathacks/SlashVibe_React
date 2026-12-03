@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Language, MicFormat, MicOrigin } from '../core/host';
 import type { KeyMap } from '../core/keys';
 import { type Settings, type SettingValue, settingDefault } from '../core/settings';
@@ -28,13 +28,17 @@ export function useKeys(map: KeyMap, { modal = false }: { modal?: boolean } = {}
 }
 
 function useKeyed(store: Pick<StateStore, 'get' | 'onChange'>, key: string): unknown {
-  const subscribe = (notify: () => void) => {
-    return store.onChange((changedKey) => {
-      if (changedKey === key) {
-        notify();
-      }
-    });
-  };
+  // A new subscribe makes React unsubscribe and subscribe again, and the plugin host forwards that to the SDK.
+  const subscribe = useCallback(
+    (notify: () => void) => {
+      return store.onChange((changedKey) => {
+        if (changedKey === key) {
+          notify();
+        }
+      });
+    },
+    [store, key],
+  );
 
   return useSyncExternalStore(subscribe, () => store.get(key));
 }

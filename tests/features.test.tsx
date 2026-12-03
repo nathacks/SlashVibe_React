@@ -90,6 +90,34 @@ describe('host services', () => {
     screen.unmount();
   });
 
+  test('a re-render keeps the store subscription instead of subscribing again', async () => {
+    const host = createHeadlessHost();
+    const subscribe = host.state.onChange;
+    let subscriptions = 0;
+    host.state.onChange = (listener) => {
+      subscriptions += 1;
+      return subscribe(listener);
+    };
+
+    function Counter() {
+      const [count, setCount] = usePersistentState('count', 0);
+      useKeys({ KEY2: () => setCount((current) => current + 1) });
+
+      return <Box>{`count=${count}`}</Box>;
+    }
+
+    const screen = await mount(<Counter />, host);
+    const afterMount = subscriptions;
+
+    click(host, 'KEY2');
+    click(host, 'KEY2');
+    await waitFor(() => screen.text().includes('count=2'));
+
+    expect(subscriptions).toBe(afterMount);
+
+    screen.unmount();
+  });
+
   test('useVisible and useMessages follow the host', async () => {
     const visible = createSignal(true);
     const language = createSignal<Language>('en');
